@@ -50,13 +50,8 @@ class WatchProviderFilterDialogFragment : AppCompatDialogFragment() {
             .also { binding = it }
 
         // watch region button
-        binding.buttonWatchRegion.apply {
-            text = StreamingSearch.getCurrentRegionOrSelectString(requireContext())
-            setOnClickListener { StreamingSearchConfigureDialog.show(parentFragmentManager) }
-        }
-        StreamingSearch.regionLiveData.observe(this) {
-            this.binding?.buttonWatchRegion?.text =
-                StreamingSearch.getCurrentRegionOrSelectString(requireContext())
+        StreamingSearch.bindRegionButton(this, parentFragmentManager) {
+            this.binding?.buttonWatchRegion
         }
 
         // watch provider list

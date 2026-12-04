@@ -173,6 +173,36 @@ class ShowTools2 @Inject constructor(
     }
 
     /**
+     * Uploads a single-show property update to Cloud if Cloud is enabled.
+     *
+     * Returns `true` if Cloud is disabled or the upload succeeded, or `false` if the upload failed
+     * (offline, missing TMDB ID, or network error) and local changes should be skipped.
+     */
+    private suspend fun uploadShowPropertyToCloud(
+        showId: Long,
+        configureShow: (SgCloudShow) -> Unit
+    ): Boolean = withContext(Dispatchers.Default) {
+        if (!HexagonSettings.isEnabled(context)) {
+            return@withContext true
+        }
+        if (isNotConnected(context)) {
+            return@withContext false
+        }
+
+        val showTmdbId =
+            SgRoomDatabase.getInstance(context).sgShow2Helper().getShowTmdbId(showId)
+        if (showTmdbId == 0) {
+            return@withContext false
+        }
+
+        val show = SgCloudShow()
+        show.tmdbId = showTmdbId
+        configureShow(show)
+
+        return@withContext uploadShowToCloud(show)
+    }
+
+    /**
      * Saves new favorite flag to the local database and, if signed in, up into the cloud as well.
      */
     fun storeIsFavorite(showId: Long, isFavorite: Boolean) {
@@ -182,30 +212,8 @@ class ShowTools2 @Inject constructor(
     }
 
     private suspend fun storeIsFavoriteAsync(showId: Long, isFavorite: Boolean) {
-        // Send to cloud.
-        val isCloudFailed = withContext(Dispatchers.Default) {
-            if (!HexagonSettings.isEnabled(context)) {
-                return@withContext false
-            }
-            if (isNotConnected(context)) {
-                return@withContext true
-            }
-
-            val showTmdbId =
-                SgRoomDatabase.getInstance(context).sgShow2Helper().getShowTmdbId(showId)
-            if (showTmdbId == 0) {
-                return@withContext true
-            }
-
-            val show = SgCloudShow()
-            show.tmdbId = showTmdbId
-            show.isFavorite = isFavorite
-
-            val success = uploadShowToCloud(show)
-            return@withContext !success
-        }
-        // Do not save to local database if sending to cloud has failed.
-        if (isCloudFailed) return
+        // Send to cloud; do not save to local database if sending to cloud has failed.
+        if (!uploadShowPropertyToCloud(showId) { it.isFavorite = isFavorite }) return
 
         // Save to local database.
         withContext(Dispatchers.IO) {
@@ -235,30 +243,8 @@ class ShowTools2 @Inject constructor(
     }
 
     private suspend fun storeIsHiddenAsync(showId: Long, isHidden: Boolean) {
-        // Send to cloud.
-        val isCloudFailed = withContext(Dispatchers.Default) {
-            if (!HexagonSettings.isEnabled(context)) {
-                return@withContext false
-            }
-            if (isNotConnected(context)) {
-                return@withContext true
-            }
-
-            val showTmdbId =
-                SgRoomDatabase.getInstance(context).sgShow2Helper().getShowTmdbId(showId)
-            if (showTmdbId == 0) {
-                return@withContext true
-            }
-
-            val show = SgCloudShow()
-            show.tmdbId = showTmdbId
-            show.isHidden = isHidden
-
-            val success = uploadShowToCloud(show)
-            return@withContext !success
-        }
-        // Do not save to local database if sending to cloud has failed.
-        if (isCloudFailed) return
+        // Send to cloud; do not save to local database if sending to cloud has failed.
+        if (!uploadShowPropertyToCloud(showId) { it.isHidden = isHidden }) return
 
         // Save to local database.
         withContext(Dispatchers.IO) {
@@ -288,30 +274,8 @@ class ShowTools2 @Inject constructor(
     }
 
     private suspend fun storeNotifyAsync(showId: Long, notify: Boolean) {
-        // Send to cloud.
-        val isCloudFailed = withContext(Dispatchers.Default) {
-            if (!HexagonSettings.isEnabled(context)) {
-                return@withContext false
-            }
-            if (isNotConnected(context)) {
-                return@withContext true
-            }
-
-            val showTmdbId =
-                SgRoomDatabase.getInstance(context).sgShow2Helper().getShowTmdbId(showId)
-            if (showTmdbId == 0) {
-                return@withContext true
-            }
-
-            val show = SgCloudShow()
-            show.tmdbId = showTmdbId
-            show.notify = notify
-
-            val success = uploadShowToCloud(show)
-            return@withContext !success
-        }
-        // Do not save to local database if sending to cloud has failed.
-        if (isCloudFailed) return
+        // Send to cloud; do not save to local database if sending to cloud has failed.
+        if (!uploadShowPropertyToCloud(showId) { it.notify = notify }) return
 
         // Save to local database.
         withContext(Dispatchers.IO) {
@@ -366,29 +330,8 @@ class ShowTools2 @Inject constructor(
     }
 
     fun storeLanguage(showId: Long, languageCode: String) = SgApp.coroutineScope.launch {
-        // Send to cloud.
-        val isCloudFailed = withContext(Dispatchers.Default) {
-            if (!HexagonSettings.isEnabled(context)) {
-                return@withContext false
-            }
-            if (isNotConnected(context)) {
-                return@withContext true
-            }
-            val showTmdbId =
-                SgRoomDatabase.getInstance(context).sgShow2Helper().getShowTmdbId(showId)
-            if (showTmdbId == 0) {
-                return@withContext true
-            }
-
-            val show = SgCloudShow()
-            show.tmdbId = showTmdbId
-            show.language = languageCode
-
-            val success = uploadShowToCloud(show)
-            return@withContext !success
-        }
-        // Do not save to local database if sending to cloud has failed.
-        if (isCloudFailed) return@launch
+        // Send to cloud; do not save to local database if sending to cloud has failed.
+        if (!uploadShowPropertyToCloud(showId) { it.language = languageCode }) return@launch
 
         // Save to local database and schedule sync.
         withContext(Dispatchers.IO) {
@@ -409,31 +352,13 @@ class ShowTools2 @Inject constructor(
         customReleaseDayOffset: Int,
         customReleaseTimeZone: String
     ) = SgApp.coroutineScope.launch {
-        // Send to Cloud.
-        val isCloudFailed = withContext(Dispatchers.Default) {
-            if (!HexagonSettings.isEnabled(context)) {
-                return@withContext false
-            }
-            if (isNotConnected(context)) {
-                return@withContext true
-            }
-            val showTmdbId =
-                SgRoomDatabase.getInstance(context).sgShow2Helper().getShowTmdbId(showId)
-            if (showTmdbId == 0) {
-                return@withContext true
-            }
-
-            val show = SgCloudShow()
-            show.tmdbId = showTmdbId
+        // Send to Cloud; do not save to local database if sending to cloud has failed.
+        val uploaded = uploadShowPropertyToCloud(showId) { show ->
             show.customReleaseTime = customReleaseTime
             show.customReleaseDayOffset = customReleaseDayOffset
             show.customReleaseTimeZone = customReleaseTimeZone
-
-            val success = uploadShowToCloud(show)
-            return@withContext !success
         }
-        // Do not save to local database if sending to cloud has failed.
-        if (isCloudFailed) return@launch
+        if (!uploaded) return@launch
 
         // Save to local database and schedule sync.
         withContext(Dispatchers.IO) {

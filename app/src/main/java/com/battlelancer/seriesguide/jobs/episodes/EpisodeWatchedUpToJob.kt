@@ -4,7 +4,6 @@
 package com.battlelancer.seriesguide.jobs.episodes
 
 import android.content.Context
-import com.battlelancer.seriesguide.appwidget.ListWidgetProvider
 import com.battlelancer.seriesguide.provider.SgRoomDatabase
 import com.battlelancer.seriesguide.shows.database.SgEpisode2Numbers
 import com.battlelancer.seriesguide.shows.episodes.EpisodeFlags
@@ -24,30 +23,11 @@ class EpisodeWatchedUpToJob(
     ): Boolean {
         val rowsUpdated = SgRoomDatabase.getInstance(context).sgEpisode2Helper()
             .setWatchedUpToAndAddPlay(showId, episodeFirstAired, episodeNumber)
-        val isSuccessful = rowsUpdated >= 0 // -1 means error
-
-        if (isSuccessful) {
-            // we don't care about the last watched episode value
-            // always update last watched time, this type only marks as watched
-            updateLastWatched(context, -1, true)
-
-            // Add or remove activity entries
-            updateActivity(context, episodes)
-
-            ListWidgetProvider.notifyDataChanged(context)
-        }
-        return isSuccessful
+        return rowsUpdated >= 0 // -1 means error
     }
 
     override fun getAffectedEpisodes(context: Context): List<SgEpisode2Numbers> {
         return SgRoomDatabase.getInstance(context).sgEpisode2Helper()
             .getEpisodeNumbersForWatchedUpTo(showId, episodeFirstAired, episodeNumber)
-    }
-
-    /**
-     * Note: this should mirror the planned database changes in [applyDatabaseChanges].
-     */
-    override fun getPlaysForNetworkJob(plays: Int): Int {
-        return plays + 1
     }
 }

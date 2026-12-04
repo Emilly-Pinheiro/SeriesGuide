@@ -3,10 +3,8 @@
 
 package com.battlelancer.seriesguide.history
 
-import android.os.Bundle
 import android.view.View
 import androidx.lifecycle.lifecycleScope
-import androidx.loader.app.LoaderManager
 import androidx.loader.content.Loader
 import com.battlelancer.seriesguide.provider.SgRoomDatabase
 import com.battlelancer.seriesguide.shows.episodes.EpisodesActivity
@@ -22,27 +20,13 @@ import kotlinx.coroutines.withContext
  */
 class UserEpisodeStreamFragment : StreamFragment() {
 
-    private var adapter: EpisodeHistoryAdapter? = null
+    override val loaderId: Int = HistoryActivity.EPISODES_LOADER_ID
 
-    override val listAdapter: BaseHistoryAdapter
-        get() {
-            if (adapter == null) {
-                adapter = EpisodeHistoryAdapter(requireContext(), itemClickListener)
-            }
-            return adapter!!
-        }
+    override fun createAdapter(): BaseHistoryAdapter =
+        EpisodeHistoryAdapter(requireContext(), itemClickListener)
 
-    override fun initializeStream() {
-        LoaderManager.getInstance(this)
-            .initLoader(HistoryActivity.EPISODES_LOADER_ID, null, activityLoaderCallbacks)
-    }
-
-    override fun refreshStream() {
-        LoaderManager.getInstance(this).restartLoader(
-            HistoryActivity.EPISODES_LOADER_ID, null,
-            activityLoaderCallbacks
-        )
-    }
+    override fun createHistoryLoader(): Loader<TraktEpisodeHistoryLoader.Result> =
+        TraktEpisodeHistoryLoader(requireContext())
 
     private val itemClickListener: BaseHistoryAdapter.OnItemClickListener =
         object : BaseHistoryAdapter.OnItemClickListener {
@@ -82,33 +66,6 @@ class UserEpisodeStreamFragment : StreamFragment() {
                         )
                     }
                 }
-            }
-        }
-
-    private val activityLoaderCallbacks: LoaderManager.LoaderCallbacks<TraktEpisodeHistoryLoader.Result> =
-        object : LoaderManager.LoaderCallbacks<TraktEpisodeHistoryLoader.Result> {
-            override fun onCreateLoader(
-                id: Int,
-                args: Bundle?
-            ): Loader<TraktEpisodeHistoryLoader.Result> {
-                showProgressBar(true)
-                return TraktEpisodeHistoryLoader(requireContext())
-            }
-
-            override fun onLoadFinished(
-                loader: Loader<TraktEpisodeHistoryLoader.Result>,
-                data: TraktEpisodeHistoryLoader.Result
-            ) {
-                if (!isAdded) {
-                    return
-                }
-                setListData(data.results, data.emptyText)
-            }
-
-            override fun onLoaderReset(
-                loader: Loader<TraktEpisodeHistoryLoader.Result>
-            ) {
-                // keep current data
             }
         }
 }

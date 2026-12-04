@@ -12,11 +12,8 @@ import com.battlelancer.seriesguide.jobs.episodes.JobAction.MOVIE_WATCHED_REMOVE
 import com.battlelancer.seriesguide.jobs.episodes.JobAction.MOVIE_WATCHED_SET
 import com.battlelancer.seriesguide.jobs.episodes.JobAction.MOVIE_WATCHLIST_ADD
 import com.battlelancer.seriesguide.jobs.episodes.JobAction.MOVIE_WATCHLIST_REMOVE
-import com.battlelancer.seriesguide.util.Errors
-import com.google.api.client.http.HttpResponseException
 import com.uwetrottmann.seriesguide.backend.movies.model.Movie
 import com.uwetrottmann.seriesguide.backend.movies.model.MovieList
-import java.io.IOException
 
 class HexagonMovieJob(
     private val hexagonTools: HexagonTools,
@@ -28,26 +25,12 @@ class HexagonMovieJob(
         val uploadWrapper = MovieList()
         uploadWrapper.movies = getMovieForHexagon()
 
-        try {
-            val moviesService = hexagonTools.moviesService ?: return buildResult(
-                context,
-                ERROR_HEXAGON_AUTH
-            )
-            moviesService.save(uploadWrapper).execute()
-        } catch (e: HttpResponseException) {
-            Errors.logAndReportHexagon("save movie", e)
-            val code = e.statusCode
-            return if (code in 400..499) {
-                buildResult(context, ERROR_HEXAGON_CLIENT)
-            } else {
-                buildResult(context, ERROR_HEXAGON_SERVER)
-            }
-        } catch (e: IOException) {
-            Errors.logAndReportHexagon("save movie", e)
-            return buildResult(context, ERROR_CONNECTION)
-        }
-
-        return buildResult(context, SUCCESS)
+        val resultCode = executeHexagonCall(
+            action = "save movie",
+            serviceProvider = { hexagonTools.moviesService },
+            call = { it.save(uploadWrapper).execute() }
+        )
+        return buildResult(context, resultCode)
     }
 
     private fun getMovieForHexagon(): List<Movie> {

@@ -14,6 +14,7 @@ import com.battlelancer.seriesguide.shows.episodes.EpisodeFlags
 import com.battlelancer.seriesguide.shows.episodes.EpisodeTools
 import com.battlelancer.seriesguide.traktapi.TraktSettings
 import com.battlelancer.seriesguide.traktapi.TraktTools
+import com.battlelancer.seriesguide.traktapi.TraktTools4.TraktNonNullResponse
 import com.battlelancer.seriesguide.traktapi.TraktTools4.TraktNonNullResponse.Success
 import com.battlelancer.seriesguide.util.Errors
 import com.battlelancer.seriesguide.util.TimeTools
@@ -69,47 +70,17 @@ class TraktEpisodeSync(
         tmdbIdsToShowIds: Map<Int, Long>,
         watchedAt: OffsetDateTime?,
         isInitialSync: Boolean
-    ): Boolean {
-        if (watchedAt == null) {
-            Timber.e("syncWatched: null watched_at")
-            return false
-        }
-        val lastWatchedAt = TraktSettings.getLastEpisodesWatchedAt(context)
-        if (isInitialSync || TimeTools.isAfterMillis(watchedAt, lastWatchedAt)) {
-            val watchedShowsTrakt = runBlocking(Dispatchers.Default) {
-                when (val response = traktSync!!.traktTools.getWatchedShowsByTmdbId(
-                    traktSync = traktSync.sync
-                )) {
-                    is Success -> response.data
-                    else -> null
-                }
-            } ?: return false
-
-            // apply database updates, if initial sync upload diff
-            val startTime = System.currentTimeMillis()
-            val success = processTraktShows(
-                watchedShowsTrakt, tmdbIdsToShowIds, Flag.WATCHED,
-                isInitialSync
-            )
-            Timber.d("syncWatched: processing took %s ms", System.currentTimeMillis() - startTime)
-            if (!success) {
-                return false
-            }
-
-            // store new last activity time
-            PreferenceManager.getDefaultSharedPreferences(context)
-                .edit()
-                .putLong(
-                    TraktSettings.KEY_LAST_EPISODES_WATCHED_AT,
-                    watchedAt.toInstant().toEpochMilli()
-                )
-                .apply()
-            Timber.d("syncWatched: success")
-        } else {
-            Timber.d("syncWatched: no changes since %tF %tT", lastWatchedAt, lastWatchedAt)
-        }
-        return true
-    }
+    ): Boolean = syncEpisodeFlag(
+        logTag = "syncWatched",
+        flag = Flag.WATCHED,
+        tmdbIdsToShowIds = tmdbIdsToShowIds,
+        activityAt = watchedAt,
+        activityAtName = "watched_at",
+        lastActivityAt = TraktSettings.getLastEpisodesWatchedAt(context),
+        lastActivityPrefKey = TraktSettings.KEY_LAST_EPISODES_WATCHED_AT,
+        isInitialSync = isInitialSync,
+        fetchShows = { traktSync!!.traktTools.getWatchedShowsByTmdbId(traktSync = traktSync.sync) }
+    )
 
     /**
      * Sets all episodes that are collected on Trakt and not collected locally as collected.
@@ -122,18 +93,36 @@ class TraktEpisodeSync(
         tmdbIdsToShowIds: Map<Int, Long>,
         collectedAt: OffsetDateTime?,
         isInitialSync: Boolean
+    ): Boolean = syncEpisodeFlag(
+        logTag = "syncCollected",
+        flag = Flag.COLLECTED,
+        tmdbIdsToShowIds = tmdbIdsToShowIds,
+        activityAt = collectedAt,
+        activityAtName = "collected_at",
+        lastActivityAt = TraktSettings.getLastEpisodesCollectedAt(context),
+        lastActivityPrefKey = TraktSettings.KEY_LAST_EPISODES_COLLECTED_AT,
+        isInitialSync = isInitialSync,
+        fetchShows = { traktSync!!.traktTools.getCollectedShowsByTmdbId(traktSync = traktSync.sync) }
+    )
+
+    private inline fun syncEpisodeFlag(
+        logTag: String,
+        flag: Flag,
+        tmdbIdsToShowIds: Map<Int, Long>,
+        activityAt: OffsetDateTime?,
+        activityAtName: String,
+        lastActivityAt: Long,
+        lastActivityPrefKey: String,
+        isInitialSync: Boolean,
+        crossinline fetchShows: suspend () -> TraktNonNullResponse<Map<Int, BaseShow>>
     ): Boolean {
-        if (collectedAt == null) {
-            Timber.e("syncCollected: null collected_at")
+        if (activityAt == null) {
+            Timber.e("%s: null %s", logTag, activityAtName)
             return false
         }
-        val lastCollectedAt = TraktSettings.getLastEpisodesCollectedAt(context)
-        if (isInitialSync || TimeTools.isAfterMillis(collectedAt, lastCollectedAt)) {
-
-            val collectedShowsTrakt = runBlocking(Dispatchers.Default) {
-                when (val response = traktSync!!.traktTools.getCollectedShowsByTmdbId(
-                    traktSync = traktSync.sync
-                )) {
+        if (isInitialSync || TimeTools.isAfterMillis(activityAt, lastActivityAt)) {
+            val showsTrakt = runBlocking(Dispatchers.Default) {
+                when (val response = fetchShows()) {
                     is Success -> response.data
                     else -> null
                 }
@@ -141,14 +130,8 @@ class TraktEpisodeSync(
 
             // apply database updates, if initial sync upload diff
             val startTime = System.currentTimeMillis()
-            val success = processTraktShows(
-                collectedShowsTrakt, tmdbIdsToShowIds,
-                Flag.COLLECTED, isInitialSync
-            )
-            Timber.d(
-                "syncCollected: processing took %s ms",
-                System.currentTimeMillis() - startTime
-            )
+            val success = processTraktShows(showsTrakt, tmdbIdsToShowIds, flag, isInitialSync)
+            Timber.d("%s: processing took %s ms", logTag, System.currentTimeMillis() - startTime)
             if (!success) {
                 return false
             }
@@ -156,14 +139,11 @@ class TraktEpisodeSync(
             // store new last activity time
             PreferenceManager.getDefaultSharedPreferences(context)
                 .edit()
-                .putLong(
-                    TraktSettings.KEY_LAST_EPISODES_COLLECTED_AT,
-                    collectedAt.toInstant().toEpochMilli()
-                )
+                .putLong(lastActivityPrefKey, activityAt.toInstant().toEpochMilli())
                 .apply()
-            Timber.d("syncCollected: success")
+            Timber.d("%s: success", logTag)
         } else {
-            Timber.d("syncCollected: no changes since %tF %tT", lastCollectedAt, lastCollectedAt)
+            Timber.d("%s: no changes since %tF %tT", logTag, lastActivityAt, lastActivityAt)
         }
         return true
     }

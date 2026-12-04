@@ -5,10 +5,8 @@ package com.battlelancer.seriesguide.util.tasks
 
 import android.content.Context
 import com.battlelancer.seriesguide.R
-import com.battlelancer.seriesguide.SgApp
 import com.battlelancer.seriesguide.provider.SeriesGuideContract
-import com.battlelancer.seriesguide.util.Errors
-import java.io.IOException
+import com.uwetrottmann.seriesguide.backend.lists.Lists
 
 /**
  * Task to delete a list and its items.
@@ -16,34 +14,18 @@ import java.io.IOException
 class DeleteListTask(
     context: Context,
     private val listId: String
-) : BaseActionTask(context) {
+) : BaseHexagonListActionTask(context) {
 
-    override val isSendingToTrakt: Boolean = false
+    override val hexagonSuccessTextResId: Int = R.string.ack_list_removed
 
-    override suspend fun doBackgroundAction(): Int {
-        if (isSendingToHexagon) {
-            val hexagonTools = SgApp.getServicesComponent(context).hexagonTools()
-            val listsService = hexagonTools.listsService
-                ?: return ERROR_HEXAGON_API // no longer signed in
-
-            // send list to be removed from hexagon
-            try {
-                listsService.remove(listId).execute()
-            } catch (e: IOException) {
-                Errors.logAndReportHexagon("remove list", e)
-                return ERROR_HEXAGON_API
-            }
+    override fun sendToHexagon(listsService: Lists): Int {
+        // send list to be removed from hexagon
+        return executeHexagonListsCall("remove list") {
+            listsService.remove(listId).execute()
         }
-
-        // update local state
-        if (!doDatabaseUpdate()) {
-            return ERROR_DATABASE
-        }
-
-        return SUCCESS
     }
 
-    private fun doDatabaseUpdate(): Boolean {
+    override suspend fun doDatabaseUpdate(): Boolean {
         // Note: movies that are no longer on any custom or built-in list after this will be deleted
         // from the database during the next sync.
 
@@ -61,8 +43,5 @@ class DeleteListTask(
             .delete(SeriesGuideContract.Lists.buildListUri(listId), null, null)
         return deleted != 0
     }
-
-    override val successTextResId: Int
-        get() = if (isSendingToHexagon) R.string.ack_list_removed else 0
 
 }

@@ -41,9 +41,7 @@ import com.battlelancer.seriesguide.util.Errors
 import com.battlelancer.seriesguide.util.LanguageTools
 import com.battlelancer.seriesguide.util.TaskManager
 import com.battlelancer.seriesguide.util.TextTools
-import com.google.gson.Gson
 import com.google.gson.JsonParseException
-import com.google.gson.stream.JsonReader
 import com.uwetrottmann.tmdb2.entities.BaseMovie
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +54,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.IOException
-import java.io.InputStreamReader
 import java.text.NumberFormat
 
 /**
@@ -159,30 +156,15 @@ class JsonImportTask(
             return ERROR
         }
 
-        var result: Int
-        if (isImportShows) {
-            result = openFilesAndImport(Export.Shows)
-            if (result != SUCCESS) {
-                return result
-            }
-            if (!coroutineScope.isActive) {
-                return ERROR
-            }
-        }
-
-        if (isImportMovies) {
-            result = openFilesAndImport(Export.Movies)
-            if (result != SUCCESS) {
-                return result
-            }
-            if (!coroutineScope.isActive) {
-                return ERROR
-            }
-        }
-
         // Import lists last so imdb-movie list items can be mapped
-        if (isImportLists) {
-            result = openFilesAndImport(Export.Lists)
+        val exportsToImport = listOf(
+            isImportShows to Export.Shows,
+            isImportMovies to Export.Movies,
+            isImportLists to Export.Lists
+        )
+        for ((shouldImport, export) in exportsToImport) {
+            if (!shouldImport) continue
+            val result = openFilesAndImport(export)
             if (result != SUCCESS) {
                 return result
             }
@@ -208,10 +190,24 @@ class JsonImportTask(
                 prefix = "\n",
                 separator = "\n",
                 limit = SUMMARY_ITEM_LIMIT,
-                truncated = "+ ${numberFormat.format(skippedMovies.size - SUMMARY_ITEM_LIMIT)}",
+                truncated = "+ ${numberFormat.format(size - SUMMARY_ITEM_LIMIT)}",
                 transform = transform
             )
         }
+    }
+
+    private fun <T> StringBuilder.appendImportSection(
+        title: String,
+        importedCount: Int,
+        skippedItems: MutableList<T>,
+        numberFormat: NumberFormat,
+        formatSkipped: (T) -> CharSequence
+    ) {
+        appendLine()
+        appendLine(title)
+        append("✔️ ").appendLine(numberFormat.format(importedCount))
+        append("❌ ").append(numberFormat.format(skippedItems.size))
+        appendLine(skippedItems.skippedItemsString(numberFormat, formatSkipped))
     }
 
     private fun buildResult(resultCode: Int): Result {
@@ -220,46 +216,26 @@ class JsonImportTask(
                 val numberFormat = NumberFormat.getIntegerInstance()
 
                 // As this is displayed in a TextView, try to stay below 10.000 characters
-                val skippedShowsSummary = skippedShows.skippedItemsString(numberFormat) {
-                    "title = ${it.title}, tmdb_id = ${it.tmdb_id}, tvdb_id = ${it.tvdb_id}"
-                }
-
-                val skippedMoviesSummary = skippedMovies.skippedItemsString(numberFormat) {
-                    "title = ${it.title}, tmdb_id = ${it.tmdb_id}, imdb_id = ${it.imdb_id}"
-                }
-
-                val skippedListItemsSummary = skippedListItems.skippedItemsString(numberFormat) {
-                    "type = ${it.type}, externalId = ${it.externalId}"
-                }
-
-                val stringSuccess = context.getString(R.string.status_successful)
-                val stringShows = context.getString(R.string.shows)
-                val stringMovies = context.getString(R.string.movies)
-                val stringLists = context.getString(R.string.lists)
-
                 val summary = buildString {
-                    appendLine(stringSuccess)
-
-                    appendLine()
-
-                    appendLine(stringShows)
-                    append("✔️ ").appendLine(numberFormat.format(importedShows))
-                    append("❌ ").append(numberFormat.format(skippedShows.size))
-                    appendLine(skippedShowsSummary)
-
-                    appendLine()
-
-                    appendLine(stringLists)
-                    append("✔️ ").appendLine(numberFormat.format(importedListItems))
-                    append("❌ ").append(numberFormat.format(skippedListItems.size))
-                    appendLine(skippedListItemsSummary)
-
-                    appendLine()
-
-                    appendLine(stringMovies)
-                    append("✔️ ").appendLine(numberFormat.format(importedMovies))
-                    append("❌ ").append(numberFormat.format(skippedMovies.size))
-                    appendLine(skippedMoviesSummary)
+                    appendLine(context.getString(R.string.status_successful))
+                    appendImportSection(
+                        title = context.getString(R.string.shows),
+                        importedCount = importedShows,
+                        skippedItems = skippedShows,
+                        numberFormat = numberFormat
+                    ) { "title = ${it.title}, tmdb_id = ${it.tmdb_id}, tvdb_id = ${it.tvdb_id}" }
+                    appendImportSection(
+                        title = context.getString(R.string.lists),
+                        importedCount = importedListItems,
+                        skippedItems = skippedListItems,
+                        numberFormat = numberFormat
+                    ) { "type = ${it.type}, externalId = ${it.externalId}" }
+                    appendImportSection(
+                        title = context.getString(R.string.movies),
+                        importedCount = importedMovies,
+                        skippedItems = skippedMovies,
+                        numberFormat = numberFormat
+                    ) { "title = ${it.title}, tmdb_id = ${it.tmdb_id}, imdb_id = ${it.imdb_id}" }
                 }
 
                 Result(summary)
@@ -461,35 +437,11 @@ class JsonImportTask(
             return  // File is empty, nothing to import.
         }
 
-        val gson = Gson()
-
-        JsonReader(InputStreamReader(inputStream, "UTF-8"))
-            .use { reader ->
-                reader.beginArray()
-                when (export) {
-                    Export.Shows -> {
-                        while (reader.hasNext()) {
-                            val show = gson.fromJson<Show>(reader, Show::class.java)
-                            addShowToDatabase(show)
-                        }
-                    }
-
-                    Export.Lists -> {
-                        while (reader.hasNext()) {
-                            val list = gson.fromJson<List>(reader, List::class.java)
-                            addListToDatabase(list)
-                        }
-                    }
-
-                    Export.Movies -> {
-                        while (reader.hasNext()) {
-                            val movie = gson.fromJson<Movie>(reader, Movie::class.java)
-                            addMovieToDatabase(movie)
-                        }
-                    }
-                }
-                reader.endArray()
-            }
+        when (export) {
+            Export.Shows -> SgJsonReader(Show::class.java, inputStream).read(::addShowToDatabase)
+            Export.Lists -> SgJsonReader(List::class.java, inputStream).read(::addListToDatabase)
+            Export.Movies -> SgJsonReader(Movie::class.java, inputStream).read(::addMovieToDatabase)
+        }
     }
 
     /**

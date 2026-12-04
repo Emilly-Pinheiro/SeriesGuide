@@ -10,7 +10,6 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.battlelancer.seriesguide.R
-import com.battlelancer.seriesguide.settings.DisplaySettings
 import com.battlelancer.seriesguide.shows.FirstRunView.FirstRunClickListener
 import com.battlelancer.seriesguide.shows.database.SgShow2ForLists
 import com.battlelancer.seriesguide.shows.tools.ShowStatus
@@ -143,12 +142,8 @@ class ShowsAdapter(
 
                     val releaseTimeEpisode =
                         TimeTools.applyUserOffset(context, sgShow.nextAirdateMs)
-                    val displayExactDate = DisplaySettings.isDisplayExactDate(context)
-                    val dateTime = if (displayExactDate) {
-                        TimeTools.formatToLocalDateShort(context, releaseTimeEpisode)
-                    } else {
-                        TimeTools.formatToLocalRelativeTime(context, releaseTimeEpisode)
-                    }
+                    val dateTime =
+                        TimeTools.formatToLocalDateOrRelativeTime(context, releaseTimeEpisode)
                     episodeTime = if (TimeTools.isSameWeekDay(
                             Instant.ofEpochMilli(releaseTimeEpisode.time),
                             releaseTimeShow?.toInstant(),

@@ -336,16 +336,7 @@ class ListWidgetPreferenceFragment : BasePreferencesFragment() {
             }
 
             if (preference is ListPreference) {
-                // For list preferences, look up the correct display value in
-                // the preference's 'entries' list.
-                val stringValue = newValue.toString()
-                val index = preference.findIndexOfValue(stringValue)
-                // Set the summary to reflect the new value. Escape '%'.
-                preference.setSummary(
-                    if (index >= 0) {
-                        preference.entries[index].toString().replace("%".toRegex(), "%%")
-                    } else null
-                )
+                preference.updateSummaryFromValue(newValue?.toString())
             }
 
             true

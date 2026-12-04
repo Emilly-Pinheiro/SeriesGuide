@@ -5,7 +5,6 @@ package com.battlelancer.seriesguide.comments
 
 import android.content.Context
 import android.graphics.drawable.Drawable
-import android.text.format.DateUtils
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.appcompat.content.res.AppCompatResources
@@ -19,6 +18,7 @@ import com.battlelancer.seriesguide.R
 import com.battlelancer.seriesguide.databinding.ItemCommentBinding
 import com.battlelancer.seriesguide.util.CircleTransformation
 import com.battlelancer.seriesguide.util.ImageTools
+import com.battlelancer.seriesguide.util.TimeTools
 import com.uwetrottmann.trakt5.entities.Comment
 
 /**
@@ -134,12 +134,8 @@ class CommentViewHolder(
         }
 
         val timestamp = comment.created_at?.toInstant()?.toEpochMilli()
-            ?.let {
-                DateUtils.getRelativeTimeSpanString(
-                    it, System.currentTimeMillis(),
-                    DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_ALL
-                )
-            } ?: context.getString(R.string.unknown)
+            ?.let { TimeTools.formatToLocalRelativeTime(context, it) }
+            ?: context.getString(R.string.unknown)
         binding.textViewCommentTimestamp.text = timestamp
 
         val likes = comment.likes

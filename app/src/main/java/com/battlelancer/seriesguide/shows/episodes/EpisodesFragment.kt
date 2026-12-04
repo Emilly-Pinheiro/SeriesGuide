@@ -20,9 +20,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.battlelancer.seriesguide.R
-import com.battlelancer.seriesguide.billing.BillingTools
 import com.battlelancer.seriesguide.databinding.FragmentEpisodesBinding
 import com.battlelancer.seriesguide.ui.dialogs.SingleChoiceDialogFragment
+import com.battlelancer.seriesguide.ui.menus.WatchedPopupMenu
 import com.battlelancer.seriesguide.ui.widgets.SgFastScroller
 import com.battlelancer.seriesguide.util.ThemeUtils
 import com.battlelancer.seriesguide.util.safeShow
@@ -193,23 +193,12 @@ class EpisodesFragment : Fragment() {
         override fun onWatchedBoxClick(anchor: View, episodeId: Long, watchedFlag: Int) {
             val watched = EpisodeTools.isWatched(watchedFlag)
             if (watched) {
-                PopupMenu(anchor.context, anchor).apply {
-                    inflate(R.menu.watched_popup_menu)
-                    setOnMenuItemClickListener { item: MenuItem ->
-                        val itemId = item.itemId
-                        if (itemId == R.id.watched_popup_menu_watch_again) {
-                            // Multiple plays are for supporters only.
-                            if (!BillingTools.hasAccessToPaidFeatures()) {
-                                BillingTools.advertiseSubscription(requireContext())
-                            } else {
-                                onFlagEpisodeWatched(episodeId, true)
-                            }
-                        } else if (itemId == R.id.watched_popup_menu_set_not_watched) {
-                            onFlagEpisodeWatched(episodeId, false)
-                        }
-                        true
-                    }
-                }.show()
+                WatchedPopupMenu.show(
+                    anchor = anchor,
+                    context = requireContext(),
+                    onWatchAgain = { onFlagEpisodeWatched(episodeId, true) },
+                    onSetNotWatched = { onFlagEpisodeWatched(episodeId, false) }
+                )
             } else {
                 onFlagEpisodeWatched(episodeId, true)
             }

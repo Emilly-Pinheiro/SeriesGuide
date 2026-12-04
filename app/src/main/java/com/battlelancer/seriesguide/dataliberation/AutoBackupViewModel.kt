@@ -8,8 +8,6 @@ import android.content.Context
 import android.text.format.DateUtils
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
-import com.battlelancer.seriesguide.R
-import com.battlelancer.seriesguide.dataliberation.DataLiberationTools.getFileNameFromUriOrLastPathSegment
 import com.battlelancer.seriesguide.dataliberation.JsonExportTask.Export
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,15 +18,7 @@ import kotlinx.coroutines.launch
  */
 class AutoBackupViewModel(application: Application) : BaseDataLiberationViewModel(application) {
 
-    data class CopiesFiles(
-        val fileNameShows: String?,
-        val fileNameLists: String?,
-        val fileNameMovies: String?,
-        val placeholderText: String,
-        val visible: Boolean
-    )
-
-    val copiesFiles = MutableStateFlow(CopiesFiles("", "", "", "", visible = false))
+    val copiesFiles = MutableStateFlow(BackupFileNames("", "", "", "", visible = false))
 
     /** Time string of the available backup, or null if no backup is available. */
     val availableBackupLiveData = MutableLiveData<String?>()
@@ -73,32 +63,12 @@ class AutoBackupViewModel(application: Application) : BaseDataLiberationViewMode
             val context = getApplication<Application>()
 
             val visible = BackupSettings.isCreateCopyOfAutoBackup(context)
-            if (!visible) {
-                copiesFiles.value = CopiesFiles(null, null, null, "", visible = false)
+            copiesFiles.value = if (!visible) {
+                BackupFileNames(null, null, null, "", visible = false)
             } else {
-                val showsFileUri = BackupSettings.getExportFileUri(
-                    context,
-                    Export.Shows,
-                    isAutoBackup = true
-                )
-                val listsFileUri = BackupSettings.getExportFileUri(
-                    context,
-                    Export.Lists,
-                    isAutoBackup = true
-                )
-                val moviesFileUri = BackupSettings.getExportFileUri(
-                    context,
-                    Export.Movies,
-                    isAutoBackup = true
-                )
-
-                copiesFiles.value = CopiesFiles(
-                    fileNameShows = showsFileUri?.getFileNameFromUriOrLastPathSegment(context),
-                    fileNameLists = listsFileUri?.getFileNameFromUriOrLastPathSegment(context),
-                    fileNameMovies = moviesFileUri?.getFileNameFromUriOrLastPathSegment(context),
-                    placeholderText = context.getString(R.string.no_file_selected),
-                    visible = true
-                )
+                resolveBackupFileNames(visible = true) { ctx, export ->
+                    BackupSettings.getExportFileUri(ctx, export, isAutoBackup = true)
+                }
             }
         }
     }

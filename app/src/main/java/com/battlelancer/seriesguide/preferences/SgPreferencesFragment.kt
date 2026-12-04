@@ -162,7 +162,7 @@ class SgPreferencesFragment : BasePreferencesFragment(),
                 }
                 true
             }
-            setListPreferenceSummary(this)
+            updateSummaryFromValue(fallback = "")
         }
 
         // App language setting
@@ -178,7 +178,8 @@ class SgPreferencesFragment : BasePreferencesFragment(),
         }
 
         // show currently set values for list prefs
-        setListPreferenceSummary(findPreference(DisplaySettings.KEY_NUMBERFORMAT))
+        findPreference<ListPreference>(DisplaySettings.KEY_NUMBERFORMAT)
+            ?.updateSummaryFromValue(fallback = "")
 
         // set current value of auto-update pref
         findPreference<SwitchPreferenceCompat>(UpdateSettings.KEY_AUTOUPDATE)!!.isChecked =
@@ -437,7 +438,7 @@ class SgPreferencesFragment : BasePreferencesFragment(),
             // update pref summary text
             if (DisplaySettings.KEY_NUMBERFORMAT == key
                 || DisplaySettings.KEY_THEME == key) {
-                setListPreferenceSummary(pref as ListPreference)
+                (pref as ListPreference).updateSummaryFromValue(fallback = "")
             }
             if (ShowsSettings.KEY_LANGUAGE_FALLBACK == key) {
                 updateFallbackLanguageSummary(pref)
@@ -518,15 +519,6 @@ class SgPreferencesFragment : BasePreferencesFragment(),
                 putString(ShowsSettings.KEY_LANGUAGE_FALLBACK, event.selectedLanguageCode)
             }
         }
-    }
-
-    private fun setListPreferenceSummary(listPref: ListPreference?) {
-        if (listPref == null) {
-            return
-        }
-        // Set summary to be the user-description for the selected value
-        val entry = listPref.entry
-        listPref.summary = entry?.toString()?.replace("%".toRegex(), "%%") ?: ""
     }
 
     private fun updateThresholdSummary(thresholdPref: Preference) {

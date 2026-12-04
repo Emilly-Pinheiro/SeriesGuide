@@ -658,9 +658,8 @@ object TimeTools {
      * by the devices locale. If the time difference is lower than a minute, returns the localized
      * equivalent of "now".
      */
-    fun formatToLocalRelativeTime(context: Context, dateTime: Date): String {
+    fun formatToLocalRelativeTime(context: Context, dateTimeInstant: Long): String {
         val now = System.currentTimeMillis()
-        val dateTimeInstant = dateTime.time
 
         // if we are below the resolution of getRelativeTimeSpanString, return "now"
         return if (abs(now - dateTimeInstant) < DateUtils.MINUTE_IN_MILLIS) {
@@ -670,6 +669,34 @@ object TimeTools {
                 dateTimeInstant, now, DateUtils.MINUTE_IN_MILLIS,
                 DateUtils.FORMAT_ABBREV_ALL
             ).toString()
+    }
+
+    /**
+     * Formats to relative time in relation to the current system time (e.g. "in 12 min") as defined
+     * by the devices locale. If the time difference is lower than a minute, returns the localized
+     * equivalent of "now".
+     */
+    fun formatToLocalRelativeTime(context: Context, dateTime: Date): String =
+        formatToLocalRelativeTime(context, dateTime.time)
+
+    /**
+     * Formats [dateTime] as an exact local date (short or full depending on [shortDate]) if
+     * [DisplaySettings.isDisplayExactDate] is enabled, or as a localized relative time otherwise.
+     */
+    fun formatToLocalDateOrRelativeTime(
+        context: Context,
+        dateTime: Date,
+        shortDate: Boolean = true
+    ): String {
+        return if (DisplaySettings.isDisplayExactDate(context)) {
+            if (shortDate) {
+                formatToLocalDateShort(context, dateTime)
+            } else {
+                formatToLocalDate(context, dateTime)
+            }
+        } else {
+            formatToLocalRelativeTime(context, dateTime)
+        }
     }
 
     /**

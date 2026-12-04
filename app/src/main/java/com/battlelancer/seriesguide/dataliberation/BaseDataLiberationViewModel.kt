@@ -4,11 +4,15 @@
 package com.battlelancer.seriesguide.dataliberation
 
 import android.app.Application
+import android.content.Context
+import android.net.Uri
 import android.widget.TextView
 import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.battlelancer.seriesguide.R
+import com.battlelancer.seriesguide.dataliberation.DataLiberationTools.getFileNameFromUriOrLastPathSegment
+import com.battlelancer.seriesguide.dataliberation.JsonExportTask.Export
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -18,6 +22,28 @@ import kotlinx.coroutines.launch
  * Supports running an import task, provides state flows for progress and import summary.
  */
 open class BaseDataLiberationViewModel(application: Application) : AndroidViewModel(application) {
+
+    data class BackupFileNames(
+        val fileNameShows: String?,
+        val fileNameLists: String?,
+        val fileNameMovies: String?,
+        val placeholderText: String,
+        val visible: Boolean = true
+    )
+
+    protected fun resolveBackupFileNames(
+        visible: Boolean = true,
+        getUri: (Context, Export) -> Uri?
+    ): BackupFileNames {
+        val context = getApplication<Application>()
+        return BackupFileNames(
+            fileNameShows = getUri(context, Export.Shows)?.getFileNameFromUriOrLastPathSegment(context),
+            fileNameLists = getUri(context, Export.Lists)?.getFileNameFromUriOrLastPathSegment(context),
+            fileNameMovies = getUri(context, Export.Movies)?.getFileNameFromUriOrLastPathSegment(context),
+            placeholderText = context.getString(R.string.no_file_selected),
+            visible = visible
+        )
+    }
 
     data class ImportSummaryUiState(
         val message: String?,

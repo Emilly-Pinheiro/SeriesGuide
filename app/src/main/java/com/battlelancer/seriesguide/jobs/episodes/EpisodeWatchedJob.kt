@@ -3,7 +3,6 @@
 package com.battlelancer.seriesguide.jobs.episodes
 
 import android.content.Context
-import com.battlelancer.seriesguide.appwidget.ListWidgetProvider
 import com.battlelancer.seriesguide.provider.SgRoomDatabase
 import com.battlelancer.seriesguide.shows.database.SgEpisode2Numbers
 import com.battlelancer.seriesguide.shows.episodes.EpisodeFlags
@@ -14,7 +13,7 @@ class EpisodeWatchedJob(
     episodeFlags: Int
 ) : EpisodeBaseJob(episodeId, episodeFlags, JobAction.EPISODE_WATCHED_FLAG) {
 
-    private fun getLastWatchedEpisodeId(context: Context): Long {
+    override fun getLastWatchedEpisodeId(context: Context): Long {
         return if (!EpisodeTools.isUnwatched(flagValue)) {
             // watched or skipped episode
             episodeId
@@ -61,31 +60,6 @@ class EpisodeWatchedJob(
             EpisodeFlags.UNWATCHED -> episodeHelper.setNotWatchedAndRemovePlays(episodeId)
             else -> throw IllegalArgumentException("Flag value not supported")
         }
-        val isSuccessful = rowsUpdated == 1
-
-        if (isSuccessful) {
-            // set a new last watched episode
-            // set last watched time to now if marking as watched or skipped
-            val unwatched = EpisodeTools.isUnwatched(flagValue)
-            updateLastWatched(context, getLastWatchedEpisodeId(context), !unwatched)
-
-            // Add or remove activity entry
-            updateActivity(context, episodes)
-
-            ListWidgetProvider.notifyDataChanged(context)
-        }
-        return isSuccessful
-    }
-
-    /**
-     * Note: this should mirror the planned database changes in [applyDatabaseChanges].
-     */
-    override fun getPlaysForNetworkJob(plays: Int): Int {
-        return when (flagValue) {
-            EpisodeFlags.SKIPPED -> plays
-            EpisodeFlags.WATCHED -> plays + 1
-            EpisodeFlags.UNWATCHED -> 0
-            else -> throw IllegalArgumentException("Flag value not supported")
-        }
+        return rowsUpdated == 1
     }
 }

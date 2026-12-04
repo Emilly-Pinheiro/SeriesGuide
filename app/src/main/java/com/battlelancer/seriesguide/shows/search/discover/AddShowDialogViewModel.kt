@@ -6,7 +6,6 @@ package com.battlelancer.seriesguide.shows.search.discover
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
-import androidx.lifecycle.MediatorLiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -76,16 +75,11 @@ class AddShowDialogViewModel(
         }
     }
 
-    private val watchInfoMediator = MediatorLiveData<StreamingSearch.WatchInfo>().apply {
-        addSource(StreamingSearch.regionLiveData) {
-            value = StreamingSearch.WatchInfo(showTmdbId, it)
-        }
-    }
     val watchProvider by lazy {
-        StreamingSearch.getWatchProviderLiveData(
-            watchInfoMediator,
-            viewModelScope.coroutineContext,
-            getApplication()
+        StreamingSearch.createWatchProviderLiveData(
+            tmdbId = showTmdbId,
+            viewModelContext = viewModelScope.coroutineContext,
+            context = getApplication()
         )
     }
 

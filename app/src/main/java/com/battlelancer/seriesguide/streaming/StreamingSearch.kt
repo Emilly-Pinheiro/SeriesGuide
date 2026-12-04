@@ -16,7 +16,9 @@ import androidx.core.content.edit
 import androidx.core.text.buildSpannedString
 import androidx.core.text.inSpans
 import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LiveData
+import androidx.lifecycle.MediatorLiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.liveData
 import androidx.lifecycle.switchMap
@@ -227,6 +229,52 @@ object StreamingSearch {
                     }
                     emit(tmdbTools.buildWatchInfo(providers))
                 }
+            }
+        }
+    }
+
+    /**
+     * Creates a [LiveData] of watch providers for a single fixed [tmdbId] that updates whenever
+     * [regionLiveData] changes. Defaults to show providers; set [isMovie] to get for a movie.
+     */
+    fun createWatchProviderLiveData(
+        tmdbId: Int,
+        viewModelContext: CoroutineContext,
+        context: Context,
+        isMovie: Boolean = false
+    ): LiveData<TmdbTools2.WatchInfo> {
+        val watchInfoMediator = MediatorLiveData<WatchInfo>().apply {
+            addSource(regionLiveData) {
+                value = WatchInfo(tmdbId, it)
+            }
+        }
+        return getWatchProviderLiveData(
+            watchInfoMediator,
+            viewModelContext,
+            context,
+            isMovie
+        )
+    }
+
+    /**
+     * Configures a region-selector button to display the current region, open
+     * [StreamingSearchConfigureDialog] on click, and refresh its label when [regionLiveData]
+     * changes.
+     */
+    fun bindRegionButton(
+        lifecycleOwner: LifecycleOwner,
+        fragmentManager: FragmentManager,
+        buttonProvider: () -> Button?
+    ) {
+        buttonProvider()?.let { button ->
+            button.text = getCurrentRegionOrSelectString(button.context)
+            button.setOnClickListener {
+                StreamingSearchConfigureDialog.show(fragmentManager)
+            }
+        }
+        regionLiveData.observe(lifecycleOwner) {
+            buttonProvider()?.let { button ->
+                button.text = getCurrentRegionOrSelectString(button.context)
             }
         }
     }

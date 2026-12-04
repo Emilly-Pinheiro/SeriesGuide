@@ -19,14 +19,13 @@ abstract class EpisodeBaseJob(
 
     lateinit var episode: SgEpisode2Numbers
 
-    override suspend fun applyLocalChanges(context: Context, requiresNetworkJob: Boolean): Boolean {
+    override fun prepareScopeData(context: Context): Boolean {
         // Gather data needed for later steps.
         val helper: SgEpisode2Helper = SgRoomDatabase.getInstance(context).sgEpisode2Helper()
         val episode: SgEpisode2Numbers = helper.getEpisodeNumbers(episodeId)
             ?: return false
         this.episode = episode
-
-        return super.applyLocalChanges(context, requiresNetworkJob)
+        return true
     }
 
     override val showId: Long

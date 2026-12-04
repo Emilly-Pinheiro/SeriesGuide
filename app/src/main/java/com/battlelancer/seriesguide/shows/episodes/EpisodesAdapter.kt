@@ -14,7 +14,6 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.battlelancer.seriesguide.R
 import com.battlelancer.seriesguide.databinding.ItemEpisodeBinding
-import com.battlelancer.seriesguide.settings.DisplaySettings.isDisplayExactDate
 import com.battlelancer.seriesguide.settings.DisplaySettings.preventSpoilers
 import com.battlelancer.seriesguide.shows.database.SgEpisode2Info
 import com.battlelancer.seriesguide.util.TextTools
@@ -192,12 +191,8 @@ class EpisodeViewHolder(
             val actualRelease = TimeTools.applyUserOffset(context, releaseTime)
             isReleased = TimeTools.isReleased(actualRelease)
             // "in 15 mins" or "Oct 31, 2010"
-            val displayExactDate = isDisplayExactDate(context)
             binding.textViewEpisodeAirdate.text =
-                if (displayExactDate) TimeTools.formatToLocalDateShort(
-                    context,
-                    actualRelease
-                ) else TimeTools.formatToLocalRelativeTime(context, actualRelease)
+                TimeTools.formatToLocalDateOrRelativeTime(context, actualRelease)
         } else {
             binding.textViewEpisodeAirdate.text =
                 context.getString(R.string.episode_firstaired_unknown)

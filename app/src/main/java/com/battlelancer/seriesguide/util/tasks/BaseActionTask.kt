@@ -9,12 +9,14 @@ import com.battlelancer.seriesguide.R
 import com.battlelancer.seriesguide.SgApp
 import com.battlelancer.seriesguide.backend.settings.HexagonSettings
 import com.battlelancer.seriesguide.traktapi.TraktCredentials
+import com.battlelancer.seriesguide.traktapi.TraktTools4
 import com.battlelancer.seriesguide.traktapi.TraktTools4.TraktErrorResponse
 import com.battlelancer.seriesguide.traktapi.TraktTools4.TraktNonNullResponse
 import com.battlelancer.seriesguide.ui.BaseMessageActivity.ServiceActiveEvent
 import com.battlelancer.seriesguide.ui.BaseMessageActivity.ServiceCompletedEvent
 import com.battlelancer.seriesguide.util.TaskManager
 import com.uwetrottmann.androidutils.AndroidUtils
+import com.uwetrottmann.trakt5.entities.SyncResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
@@ -103,6 +105,24 @@ abstract class BaseActionTask(context: Context) {
             is TraktErrorResponse.IsAccountLocked -> ERROR_TRAKT_ACCOUNT_LOCKED
             is TraktErrorResponse.IsNotVip, is TraktErrorResponse.Other -> ERROR_TRAKT_API_CLIENT
         }
+
+    /**
+     * Executes a Trakt sync action, handles auth errors, and maps the [SyncResponse] (including
+     * not-found responses) to a [BaseActionTask] result code.
+     */
+    protected suspend fun executeTraktSyncAction(
+        sendToTrakt: suspend (TraktTools4) -> TraktNonNullResponse<SyncResponse>
+    ): Int {
+        val trakt = SgApp.getServicesComponent(context).trakt()
+        val traktTools = TraktTools4(trakt)
+
+        return trakt.awaitAndHandleAuthErrorNonNull {
+            sendToTrakt(traktTools)
+        }.toActionResult {
+            // If movie, show or episode was not found on Trakt
+            if (TraktTools4.isNotFound(it)) ERROR_TRAKT_API_NOT_FOUND else SUCCESS
+        }
+    }
 
     @CallSuper
     protected open fun onPostExecute(result: Int) {

@@ -4,7 +4,6 @@
 package com.battlelancer.seriesguide.sync
 
 import android.content.Context
-import android.text.TextUtils
 import com.battlelancer.seriesguide.backend.HexagonTools
 import com.battlelancer.seriesguide.backend.settings.HexagonSettings
 import com.battlelancer.seriesguide.shows.database.SgEpisode2CollectedUpdateByNumber
@@ -13,14 +12,12 @@ import com.battlelancer.seriesguide.shows.database.SgEpisode2WatchedUpdateByNumb
 import com.battlelancer.seriesguide.shows.database.SgShow2Helper
 import com.battlelancer.seriesguide.shows.database.ShowLastWatchedInfo
 import com.battlelancer.seriesguide.shows.episodes.EpisodeTools
-import com.battlelancer.seriesguide.util.Errors.Companion.logAndReportHexagon
+import com.battlelancer.seriesguide.sync.HexagonSyncHelper.PaginatedDownloadResult
 import com.google.api.client.util.DateTime
-import com.uwetrottmann.androidutils.AndroidUtils
 import com.uwetrottmann.seriesguide.backend.episodes.model.Episode
 import com.uwetrottmann.seriesguide.backend.episodes.model.SgCloudEpisode
 import com.uwetrottmann.seriesguide.backend.episodes.model.SgCloudEpisodeList
 import timber.log.Timber
-import java.io.IOException
 
 class HexagonEpisodeSync(
     private val context: Context,
@@ -37,59 +34,33 @@ class HexagonEpisodeSync(
         val lastSyncTime = DateTime(HexagonSettings.getLastEpisodesSyncTime(context))
         Timber.d("downloadChangedFlags: since %s", lastSyncTime)
 
-        var episodes: List<SgCloudEpisode>?
-        var cursor: String? = null
-        var hasMoreEpisodes = true
         val showIdsToLastWatched: MutableMap<Long, ShowLastWatchedInfo> = HashMap()
-        while (hasMoreEpisodes) {
-            try {
-                // get service each time to check if auth was removed
-                val episodesService = hexagonTools.episodesService
-                    ?: return false
-
+        val result = HexagonSyncHelper.downloadPaginated(
+            context = context,
+            action = "get updated episodes",
+            checkNetwork = false,
+            nullResponseIsError = false,
+            serviceProvider = { hexagonTools.episodesService },
+            executePage = { episodesService, cursor ->
                 val request = episodesService.sgEpisodes
                     .setUpdatedSince(lastSyncTime) // use default server limit
-                if (!TextUtils.isEmpty(cursor)) {
+                if (!cursor.isNullOrEmpty()) {
                     request.setCursor(cursor)
                 }
+                request.execute()
+            },
+            extractItems = { it.episodes },
+            extractCursor = { it.cursor },
+            onPage = { episodes ->
+                // Record the latest last watched time and episode ID for a show by taking the one
+                // with the latest updatedAt time.
+                for (episode in episodes) {
+                    val showTmdbId: Int = episode.showTmdbId
+                    val showId = tmdbIdsToShowIds[showTmdbId]
+                        ?: continue // ignore, show not added in this library
 
-                val response = request.execute()
-                if (response == null) {
-                    Timber.d("downloadChangedFlags: response was null, nothing more to do")
-                    break
-                }
-
-                episodes = response.episodes
-
-                // check for more items
-                if (response.cursor != null) {
-                    cursor = response.cursor
-                } else {
-                    hasMoreEpisodes = false
-                }
-            } catch (e: IOException) {
-                logAndReportHexagon("get updated episodes", e)
-                return false
-            } catch (e: IllegalArgumentException) {
-                // Note: JSON parser may throw IllegalArgumentException.
-                logAndReportHexagon("get updated episodes", e)
-                return false
-            }
-
-            if (episodes.isNullOrEmpty()) {
-                break
-            }
-
-            // Record the latest last watched time and episode ID for a show by taking the one with
-            // the latest updatedAt time.
-            for (episode in episodes) {
-                val showTmdbId: Int = episode.showTmdbId
-                val showId = tmdbIdsToShowIds[showTmdbId]
-                    ?: continue // ignore, show not added in this library
-
-                val watchedFlag: Int? = episode.watchedFlag
-                if (watchedFlag != null) {
-                    if (!EpisodeTools.isUnwatched(watchedFlag)) {
+                    val watchedFlag: Int? = episode.watchedFlag
+                    if (watchedFlag != null && !EpisodeTools.isUnwatched(watchedFlag)) {
                         val lastWatchedInfo = showIdsToLastWatched[showId]
                         // episodes returned in reverse chronological order, so just get the first time
                         if (lastWatchedInfo == null && episode.updatedAt != null) {
@@ -100,9 +71,13 @@ class HexagonEpisodeSync(
                         }
                     }
                 }
-            }
 
-            buildAndApplyEpisodeUpdatesFromCloud(episodes, tmdbIdsToShowIds)
+                buildAndApplyEpisodeUpdatesFromCloud(episodes, tmdbIdsToShowIds)
+                true
+            }
+        )
+        if (!result.isSuccess) {
+            return false
         }
 
         if (showIdsToLastWatched.isNotEmpty()) {
@@ -168,133 +143,72 @@ class HexagonEpisodeSync(
     }
 
     private fun downloadFlagsByTmdbId(showId: Long, showTmdbId: Int): DownloadFlagsResult {
-        var episodes: List<SgCloudEpisode>?
-        var onFirstPage = true
-        var hasMoreEpisodes = true
-        var cursor: String? = null
-
         var lastWatchedMs: Long? = null
-        while (hasMoreEpisodes) {
-            // abort if connection is lost
-            if (!AndroidUtils.isNetworkConnected(context)) {
-                Timber.e("downloadFlags: no network connection")
-                return DownloadFlagsResult.FAILED
-            }
-
-            try {
-                // get service each time to check if auth was removed
-                val episodesService = hexagonTools.episodesService
-                    ?: return DownloadFlagsResult.FAILED
-
-                // build request
+        val result = HexagonSyncHelper.downloadPaginated(
+            context = context,
+            action = "get episodes of show",
+            checkNetwork = true,
+            nullResponseIsError = true,
+            serviceProvider = { hexagonTools.episodesService },
+            executePage = { episodesService, cursor ->
                 val request = episodesService.sgEpisodes
                     .setShowTmdbId(showTmdbId) // use default server limit
-                if (!TextUtils.isEmpty(cursor)) {
+                if (!cursor.isNullOrEmpty()) {
                     request.setCursor(cursor)
                 }
-
-                // execute request
                 // If empty server should send status 200 and empty list, so no body is a failure
-                val response = request.execute()
-                    ?: return DownloadFlagsResult.FAILED
-
-                episodes = response.episodes
-
-                // check for more items
-                if (response.cursor != null) {
-                    cursor = response.cursor
-                } else {
-                    hasMoreEpisodes = false
-                }
-            } catch (e: IOException) {
-                logAndReportHexagon("get episodes of show", e)
-                return DownloadFlagsResult.FAILED
-            } catch (e: IllegalArgumentException) {
-                // Note: JSON parser may throw IllegalArgumentException.
-                logAndReportHexagon("get episodes of show", e)
-                return DownloadFlagsResult.FAILED
+                request.execute()
+            },
+            extractItems = { it.episodes },
+            extractCursor = { it.cursor },
+            onPage = { episodes ->
+                // Record last watched time by taking latest updatedAt of all watched/skipped episodes
+                lastWatchedMs = getLatestUpdatedAt(lastWatchedMs, episodes)
+                buildAndApplyEpisodeValuesFromCloud(showId, episodes)
+                true
             }
-
-            if (episodes.isNullOrEmpty()) {
-                if (onFirstPage) {
-                    // If there is no data by TMDB ID at all, try again using TVDB ID.
-                    return DownloadFlagsResult.NO_DATA
-                } else {
-                    // no more updates to apply
-                    break
-                }
-            }
-            onFirstPage = false
-
-            // Record last watched time by taking latest updatedAt of all watched/skipped episodes
-            lastWatchedMs = getLatestUpdatedAt(lastWatchedMs, episodes)
-
-            buildAndApplyEpisodeValuesFromCloud(showId, episodes)
+        )
+        return when (result) {
+            PaginatedDownloadResult.FAILED -> DownloadFlagsResult.FAILED
+            // If there is no data by TMDB ID at all, try again using TVDB ID.
+            PaginatedDownloadResult.EMPTY_FIRST_PAGE -> DownloadFlagsResult.NO_DATA
+            PaginatedDownloadResult.SUCCESS ->
+                DownloadFlagsResult(success = true, noData = false, lastWatchedMs = lastWatchedMs)
         }
-
-        return DownloadFlagsResult(success = true, noData = false, lastWatchedMs = lastWatchedMs)
     }
 
     private fun downloadFlagsByTvdbId(showId: Long, showTvdbId: Int): DownloadFlagsResult {
-        var legacyEpisodes: List<Episode>?
-        var hasMoreEpisodes = true
-        var cursor: String? = null
-
         var lastWatchedMs: Long? = null
-        while (hasMoreEpisodes) {
-            // abort if connection is lost
-            if (!AndroidUtils.isNetworkConnected(context)) {
-                Timber.e("downloadFlags: no network connection")
-                return DownloadFlagsResult.FAILED
-            }
-
-            try {
-                // get service each time to check if auth was removed
-                val episodesService = hexagonTools.episodesService
-                    ?: return DownloadFlagsResult.FAILED
-
-                // build request
+        val result = HexagonSyncHelper.downloadPaginated(
+            context = context,
+            action = "get episodes of show",
+            checkNetwork = true,
+            nullResponseIsError = true,
+            serviceProvider = { hexagonTools.episodesService },
+            executePage = { episodesService, cursor ->
                 val request = episodesService.get()
                     .setShowTvdbId(showTvdbId) // use default server limit
-                if (!TextUtils.isEmpty(cursor)) {
+                if (!cursor.isNullOrEmpty()) {
                     request.setCursor(cursor)
                 }
-
-                // execute request
                 // If empty server should send status 200 and empty list, so no body is a failure
-                val response = request.execute()
-                    ?: return DownloadFlagsResult.FAILED
-
-                legacyEpisodes = response.episodes
-
-                // check for more items
-                if (response.cursor != null) {
-                    cursor = response.cursor
-                } else {
-                    hasMoreEpisodes = false
-                }
-            } catch (e: IOException) {
-                logAndReportHexagon("get episodes of show", e)
-                return DownloadFlagsResult.FAILED
-            } catch (e: IllegalArgumentException) {
-                // Note: JSON parser may throw IllegalArgumentException.
-                logAndReportHexagon("get episodes of show", e)
-                return DownloadFlagsResult.FAILED
+                request.execute()
+            },
+            extractItems = { it.episodes },
+            extractCursor = { it.cursor },
+            onPage = { legacyEpisodes ->
+                val episodes = legacyEpisodes.map { it.toCloudEpisode() }
+                // Record last watched time by taking latest updatedAt of all watched/skipped episodes
+                lastWatchedMs = getLatestUpdatedAt(lastWatchedMs, episodes)
+                buildAndApplyEpisodeValuesFromCloud(showId, episodes)
+                true
             }
-
-            if (legacyEpisodes.isNullOrEmpty()) {
-                break // no (more) updates to apply
-            }
-
-            val episodes = legacyEpisodes.map { it.toCloudEpisode() }
-
-            // Record last watched time by taking latest updatedAt of all watched/skipped episodes
-            lastWatchedMs = getLatestUpdatedAt(lastWatchedMs, episodes)
-
-            buildAndApplyEpisodeValuesFromCloud(showId, episodes)
+        )
+        return if (result.isSuccess) {
+            DownloadFlagsResult(success = true, noData = false, lastWatchedMs = lastWatchedMs)
+        } else {
+            DownloadFlagsResult.FAILED
         }
-
-        return DownloadFlagsResult(success = true, noData = false, lastWatchedMs = lastWatchedMs)
     }
 
     private fun Episode.toCloudEpisode(): SgCloudEpisode {
@@ -446,52 +360,36 @@ class HexagonEpisodeSync(
         }
 
         // build list of episodes to upload
-        var episodes: MutableList<SgCloudEpisode> = ArrayList()
-        val count = episodesForSync.size
-        for (i in 0 until count) {
-            val episodeForSync = episodesForSync[i]
+        val episodes = episodesForSync.map { episodeForSync ->
+            SgCloudEpisode().apply {
+                seasonNumber = episodeForSync.season
+                episodeNumber = episodeForSync.number
 
-            val episode = SgCloudEpisode()
-            episode.setSeasonNumber(episodeForSync.season)
-            episode.setEpisodeNumber(episodeForSync.number)
-
-            val watchedFlag = episodeForSync.watched
-            if (!EpisodeTools.isUnwatched(watchedFlag)) {
-                // Skipped or watched.
-                episode.setWatchedFlag(watchedFlag)
-                episode.setPlays(episodeForSync.plays)
-            }
-
-            if (episodeForSync.collected) {
-                episode.setIsInCollection(true)
-            }
-
-            episodes.add(episode)
-
-            // upload a batch
-            val isLast = i + 1 == count
-            if (episodes.size == MAX_BATCH_SIZE || isLast) {
-                val episodeList = SgCloudEpisodeList()
-                episodeList.setEpisodes(episodes)
-                episodeList.setShowTmdbId(showTmdbId)
-
-                try {
-                    // get service each time to check if auth was removed
-                    val episodesService = hexagonTools.episodesService
-                        ?: return false
-                    episodesService.saveSgEpisodes(episodeList).execute()
-                } catch (e: IOException) {
-                    // abort
-                    logAndReportHexagon("save episodes of show", e)
-                    return false
+                val watchedFlag = episodeForSync.watched
+                if (!EpisodeTools.isUnwatched(watchedFlag)) {
+                    // Skipped or watched.
+                    this.watchedFlag = watchedFlag
+                    plays = episodeForSync.plays
                 }
 
-                // clear array
-                episodes = ArrayList()
+                if (episodeForSync.collected) {
+                    isInCollection = true
+                }
             }
         }
 
-        return true
+        return HexagonSyncHelper.uploadInBatches(
+            items = episodes,
+            maxBatchSize = MAX_BATCH_SIZE,
+            action = "save episodes of show",
+            serviceProvider = { hexagonTools.episodesService },
+            uploadChunk = { episodesService, chunk ->
+                val episodeList = SgCloudEpisodeList()
+                episodeList.episodes = chunk
+                episodeList.showTmdbId = showTmdbId
+                episodesService.saveSgEpisodes(episodeList).execute()
+            }
+        )
     }
 
     companion object {

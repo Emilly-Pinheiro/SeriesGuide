@@ -9,11 +9,8 @@ import com.battlelancer.seriesguide.jobs.episodes.JobAction
 import com.battlelancer.seriesguide.provider.SgRoomDatabase
 import com.battlelancer.seriesguide.shows.episodes.EpisodeTools
 import com.battlelancer.seriesguide.sync.HexagonEpisodeSync
-import com.battlelancer.seriesguide.util.Errors
-import com.google.api.client.http.HttpResponseException
 import com.uwetrottmann.seriesguide.backend.episodes.model.SgCloudEpisode
 import com.uwetrottmann.seriesguide.backend.episodes.model.SgCloudEpisodeList
-import java.io.IOException
 
 class HexagonEpisodeJob(
     private val hexagonTools: HexagonTools,
@@ -38,25 +35,13 @@ class HexagonEpisodeJob(
         for (batch in batches) {
             uploadWrapper.episodes = batch
 
-            try {
-                val episodesService = hexagonTools.episodesService
-                    ?: return buildResult(context, ERROR_HEXAGON_AUTH)
-                episodesService.saveSgEpisodes(uploadWrapper).execute()
-            } catch (e: HttpResponseException) {
-                Errors.logAndReportHexagon("save episodes", e)
-                val code = e.statusCode
-                return if (code in 400..499) {
-                    buildResult(context, ERROR_HEXAGON_CLIENT)
-                } else {
-                    buildResult(context, ERROR_HEXAGON_SERVER)
-                }
-            } catch (e: IOException) {
-                Errors.logAndReportHexagon("save episodes", e)
-                return buildResult(context, ERROR_CONNECTION)
-            } catch (e: IllegalArgumentException) {
-                // Note: JSON parser may throw IllegalArgumentException.
-                Errors.logAndReportHexagon("save episodes", e)
-                return buildResult(context, ERROR_CONNECTION)
+            val resultCode = executeHexagonCall(
+                action = "save episodes",
+                serviceProvider = { hexagonTools.episodesService },
+                call = { it.saveSgEpisodes(uploadWrapper).execute() }
+            )
+            if (resultCode != SUCCESS) {
+                return buildResult(context, resultCode)
             }
         }
         return buildResult(context, SUCCESS)

@@ -13,7 +13,6 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.TooltipCompat
 import androidx.collection.SparseArrayCompat
 import androidx.core.content.ContextCompat
@@ -26,7 +25,6 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.palette.graphics.Palette
 import com.battlelancer.seriesguide.R
-import com.battlelancer.seriesguide.billing.BillingTools
 import com.battlelancer.seriesguide.comments.TraktCommentsActivity
 import com.battlelancer.seriesguide.databinding.FragmentMovieBinding
 import com.battlelancer.seriesguide.extensions.ActionsHelper
@@ -43,6 +41,7 @@ import com.battlelancer.seriesguide.movies.tools.MovieTools
 import com.battlelancer.seriesguide.people.Credits
 import com.battlelancer.seriesguide.people.PeopleListHelper
 import com.battlelancer.seriesguide.streaming.StreamingSearch
+import com.battlelancer.seriesguide.ui.menus.WatchedPopupMenu
 import com.battlelancer.seriesguide.tmdbapi.TmdbTools
 import com.battlelancer.seriesguide.traktapi.MovieCheckInDialogFragment
 import com.battlelancer.seriesguide.traktapi.RateDialogFragment
@@ -361,19 +360,16 @@ class MovieDetailsFragment : Fragment(), MovieActionsContract {
             }
             it.setOnClickListener { view ->
                 if (isWatched) {
-                    PopupMenu(view.context, view)
-                        .apply {
-                            inflate(R.menu.watched_popup_menu)
-                            setOnMenuItemClickListener(
-                                WatchedPopupMenuListener(
-                                    requireContext(),
-                                    tmdbId,
-                                    plays,
-                                    inWatchlist
-                                )
-                            )
+                    WatchedPopupMenu.show(
+                        anchor = view,
+                        context = requireContext(),
+                        onWatchAgain = {
+                            MovieTools.watchedMovie(requireContext(), tmdbId, plays, inWatchlist)
+                        },
+                        onSetNotWatched = {
+                            MovieTools.unwatchedMovie(requireContext(), tmdbId)
                         }
-                        .show()
+                    )
                 } else {
                     MovieTools.watchedMovie(requireContext(), tmdbId, plays, inWatchlist)
                 }
@@ -597,32 +593,6 @@ class MovieDetailsFragment : Fragment(), MovieActionsContract {
                     }
                 }
             }
-        }
-    }
-
-    /**
-     * Menu click listener to watch again (supporters only) or set unwatched.
-     */
-    private class WatchedPopupMenuListener(
-        val context: Context,
-        val movieTmdbId: Int,
-        val plays: Int,
-        val inWatchlist: Boolean
-    ) : PopupMenu.OnMenuItemClickListener {
-        override fun onMenuItemClick(item: MenuItem): Boolean {
-            when (item.itemId) {
-                R.id.watched_popup_menu_watch_again -> if (BillingTools.hasAccessToPaidFeatures()) {
-                    MovieTools.watchedMovie(context, movieTmdbId, plays, inWatchlist)
-                } else {
-                    BillingTools.advertiseSubscription(context)
-                }
-
-                R.id.watched_popup_menu_set_not_watched -> MovieTools.unwatchedMovie(
-                    context,
-                    movieTmdbId
-                )
-            }
-            return true
         }
     }
 

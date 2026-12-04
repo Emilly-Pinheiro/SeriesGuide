@@ -4,7 +4,6 @@
 package com.battlelancer.seriesguide.history
 
 import android.graphics.drawable.Drawable
-import android.text.format.DateUtils
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.collection.SparseArrayCompat
@@ -13,7 +12,6 @@ import androidx.core.view.isInvisible
 import androidx.recyclerview.widget.RecyclerView
 import com.battlelancer.seriesguide.databinding.ItemHistoryBinding
 import com.battlelancer.seriesguide.history.TraktEpisodeHistoryLoader.HistoryItem
-import com.battlelancer.seriesguide.settings.DisplaySettings
 import com.battlelancer.seriesguide.util.ImageTools
 import com.battlelancer.seriesguide.util.LanguageTools
 import com.battlelancer.seriesguide.util.TextTools
@@ -73,17 +71,8 @@ class HistoryItemViewHolder(
 
         // timestamp
         val watchedAt = item.historyEntry.watched_at
-        if (watchedAt != null) {
-            val timestamp =
-                DateUtils.getRelativeTimeSpanString(
-                    watchedAt.toInstant().toEpochMilli(),
-                    System.currentTimeMillis(),
-                    DateUtils.MINUTE_IN_MILLIS,
-                    DateUtils.FORMAT_ABBREV_ALL
-                )
-            binding.textViewHistoryInfo.text = timestamp
-        } else {
-            binding.textViewHistoryInfo.text = null
+        binding.textViewHistoryInfo.text = watchedAt?.let {
+            TimeTools.formatToLocalRelativeTime(binding.root.context, it.toInstant().toEpochMilli())
         }
     }
 

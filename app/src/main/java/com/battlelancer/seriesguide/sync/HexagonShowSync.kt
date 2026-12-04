@@ -12,18 +12,15 @@ import com.battlelancer.seriesguide.shows.ShowsSettings
 import com.battlelancer.seriesguide.shows.database.SgShow2CloudUpdate
 import com.battlelancer.seriesguide.shows.tools.AddShowTask
 import com.battlelancer.seriesguide.tmdbapi.TmdbTools3
-import com.battlelancer.seriesguide.util.Errors.Companion.logAndReportHexagon
 import com.battlelancer.seriesguide.util.LanguageTools
 import com.github.michaelbull.result.getOrElse
 import com.google.api.client.util.DateTime
-import com.uwetrottmann.androidutils.AndroidUtils
 import com.uwetrottmann.seriesguide.backend.shows.model.SgCloudShow
 import com.uwetrottmann.seriesguide.backend.shows.model.SgCloudShowList
 import com.uwetrottmann.seriesguide.backend.shows.model.Show
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
-import java.io.IOException
 import java.util.LinkedList
 import javax.inject.Inject
 import kotlin.collections.set
@@ -87,19 +84,13 @@ class HexagonShowSync @Inject constructor(
         hasMergedShows: Boolean,
         lastSyncTime: DateTime
     ): Boolean {
-        var cursor: String? = null
-        var hasMoreShows = true
-        while (hasMoreShows) {
-            // abort if connection is lost
-            if (!AndroidUtils.isNetworkConnected(context)) {
-                Timber.e("download: no network connection")
-                return false
-            }
-
-            var shows: List<SgCloudShow>?
-            try {
-                // get service each time to check if auth was removed
-                val showsService = hexagonTools.showsService ?: return false
+        return HexagonSyncHelper.downloadPaginated(
+            context = context,
+            action = "get shows",
+            checkNetwork = true,
+            nullResponseIsError = true,
+            serviceProvider = { hexagonTools.showsService },
+            executePage = { showsService, cursor ->
                 val request = showsService.sgShows // use default server limit
                 if (hasMergedShows) {
                     // only get changed shows (otherwise returns all)
@@ -108,46 +99,26 @@ class HexagonShowSync @Inject constructor(
                 if (!cursor.isNullOrEmpty()) {
                     request.cursor = cursor
                 }
-                val response = request.execute()
-                if (response == null) {
-                    // If empty API sends status 200 and empty list, so no body is a failure.
-                    Timber.e("download: response was null")
-                    return false
-                }
-                shows = response.shows
-
-                // check for more items
-                if (response.cursor != null) {
-                    cursor = response.cursor
-                } else {
-                    hasMoreShows = false
-                }
-            } catch (e: IOException) {
-                logAndReportHexagon("get shows", e)
-                return false
-            } catch (e: IllegalArgumentException) {
-                // Note: JSON parser may throw IllegalArgumentException.
-                logAndReportHexagon("get shows", e)
-                return false
+                // If empty API sends status 200 and empty list, so no body is a failure.
+                request.execute()
+            },
+            extractItems = { it.shows },
+            extractCursor = { it.cursor },
+            onPage = { shows ->
+                // append updates for received shows if there isn't one,
+                // or appends shows not added locally
+                appendShowUpdates(
+                    updates,
+                    toUpdate,
+                    removed,
+                    toAdd,
+                    shows,
+                    tmdbIdsToShowIds,
+                    !hasMergedShows
+                )
+                true
             }
-            if (shows.isNullOrEmpty()) {
-                // nothing to do here
-                break
-            }
-
-            // append updates for received shows if there isn't one,
-            // or appends shows not added locally
-            appendShowUpdates(
-                updates,
-                toUpdate,
-                removed,
-                toAdd,
-                shows,
-                tmdbIdsToShowIds,
-                !hasMergedShows
-            )
-        }
-        return true
+        ).isSuccess
     }
 
     private fun downloadLegacyShows(
@@ -157,64 +128,38 @@ class HexagonShowSync @Inject constructor(
         toAdd: HashMap<Int, AddShowTask.Show>,
         tmdbIdsToShowIds: Map<Int, Long>
     ): Boolean {
-        var cursor: String? = null
-        var hasMoreShows = true
-        while (hasMoreShows) {
-            // abort if connection is lost
-            if (!AndroidUtils.isNetworkConnected(context)) {
-                Timber.e("download: no network connection")
-                return false
-            }
-
-            var legacyShows: List<Show>?
-            try {
-                // get service each time to check if auth was removed
-                val showsService = hexagonTools.showsService ?: return false
+        return HexagonSyncHelper.downloadPaginated(
+            context = context,
+            action = "get legacy shows",
+            checkNetwork = true,
+            nullResponseIsError = true,
+            serviceProvider = { hexagonTools.showsService },
+            executePage = { showsService, cursor ->
                 val request = showsService.get() // use default server limit
                 if (!cursor.isNullOrEmpty()) {
                     request.cursor = cursor
                 }
-                val response = request.execute()
-                if (response == null) {
-                    // If empty API sends status 200 and empty list, so no body is a failure.
-                    Timber.e("download: response was null")
-                    return false
-                }
-                legacyShows = response.shows
-
-                // check for more items
-                if (response.cursor != null) {
-                    cursor = response.cursor
-                } else {
-                    hasMoreShows = false
-                }
-            } catch (e: IOException) {
-                logAndReportHexagon("get legacy shows", e)
-                return false
-            } catch (e: IllegalArgumentException) {
-                // Note: JSON parser may throw IllegalArgumentException.
-                logAndReportHexagon("get legacy shows", e)
-                return false
-            }
-            if (legacyShows == null || legacyShows.isEmpty()) {
-                // nothing to do here
-                break
-            }
-            val shows = mapLegacyShows(legacyShows) ?: return false
-
-            // append updates for received shows if there isn't one,
-            // or appends shows not added locally
-            appendShowUpdates(
-                updates,
-                toUpdate,
-                removed,
-                toAdd,
-                shows,
-                tmdbIdsToShowIds,
+                // If empty API sends status 200 and empty list, so no body is a failure.
+                request.execute()
+            },
+            extractItems = { it.shows },
+            extractCursor = { it.cursor },
+            onPage = { legacyShows ->
+                val shows = mapLegacyShows(legacyShows) ?: return@downloadPaginated false
+                // append updates for received shows if there isn't one,
+                // or appends shows not added locally
+                appendShowUpdates(
+                    updates,
+                    toUpdate,
+                    removed,
+                    toAdd,
+                    shows,
+                    tmdbIdsToShowIds,
+                    true
+                )
                 true
-            )
-        }
-        return true
+            }
+        ).isSuccess
     }
 
     /**
@@ -420,20 +365,17 @@ class HexagonShowSync @Inject constructor(
         Timber.i("upload: %d shows", shows.size)
 
         // Upload in batches
-        shows.chunked(MAX_BATCH_SIZE).forEach { chunk ->
-            val wrapper = SgCloudShowList()
-            wrapper.shows = chunk
-            try {
-                // get service each time to check if auth was removed
-                val showsService = hexagonTools.showsService ?: return false
+        return HexagonSyncHelper.uploadInBatches(
+            items = shows,
+            maxBatchSize = MAX_BATCH_SIZE,
+            action = "save shows",
+            serviceProvider = { hexagonTools.showsService },
+            uploadChunk = { showsService, chunk ->
+                val wrapper = SgCloudShowList()
+                wrapper.shows = chunk
                 showsService.saveSgShows(wrapper).execute()
-            } catch (e: IOException) {
-                logAndReportHexagon("save shows", e)
-                return false
             }
-        }
-
-        return true
+        )
     }
 
     /**
