@@ -8,69 +8,41 @@ import android.content.ContentValues
 import android.content.Context
 import androidx.annotation.VisibleForTesting
 import com.battlelancer.seriesguide.R
-import com.battlelancer.seriesguide.SgApp
 import com.battlelancer.seriesguide.lists.ListsTools
 import com.battlelancer.seriesguide.provider.SeriesGuideContract
-import com.battlelancer.seriesguide.util.Errors
-import com.uwetrottmann.seriesguide.backend.lists.model.SgList
-import com.uwetrottmann.seriesguide.backend.lists.model.SgListList
-import java.io.IOException
+import com.uwetrottmann.seriesguide.backend.lists.Lists
 
 /**
  * Task to add a new list.
  */
-open class AddListTask(
+class AddListTask(
     context: Context,
-    protected val listName: String
-) : BaseActionTask(context) {
-
-    override val isSendingToTrakt: Boolean = false
-
-    override suspend fun doBackgroundAction(): Int {
-        // The user interface should protect against passing an empty name, but check regardless
-        val listId = listId
-            ?: return ERROR_DATABASE
-
-        if (isSendingToHexagon) {
-            val hexagonTools = SgApp.getServicesComponent(context).hexagonTools()
-            val listsService = hexagonTools.listsService
-                ?: return ERROR_HEXAGON_API // no longer signed in
-
-            // send list to be added to hexagon
-            val wrapper = SgListList()
-            val lists = buildList(listId, listName)
-            wrapper.setLists(lists)
-            try {
-                listsService.save(wrapper).execute()
-            } catch (e: IOException) {
-                Errors.logAndReportHexagon("add list", e)
-                return ERROR_HEXAGON_API
-            }
-        }
-
-        // update local state
-        if (!doDatabaseUpdate(context.contentResolver, listId)) {
-            return ERROR_DATABASE
-        }
-
-        return SUCCESS
-    }
+    private val listName: String
+) : BaseHexagonListActionTask(context) {
 
     @get:VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
-    open val listId: String?
-        get() = ListsTools.generateListId(listName)
+    val listId: String? = ListsTools.generateListId(listName)
 
-    private fun buildList(listId: String, listName: String): List<SgList> {
-        val lists = ArrayList<SgList>(1)
-        val list = SgList()
-        list.setListId(listId)
-        list.setName(listName)
-        lists.add(list)
-        return lists
+    override val hexagonSuccessTextResId: Int = R.string.ack_list_added
+
+    override fun prepareAction(): Boolean {
+        // The user interface should protect against passing an empty name, but check regardless
+        return listId != null
+    }
+
+    override fun sendToHexagon(listsService: Lists): Int {
+        val wrapper = buildNamedListWrapper(listId!!, listName)
+        return executeHexagonListsCall("add list") {
+            listsService.save(wrapper).execute()
+        }
+    }
+
+    override suspend fun doDatabaseUpdate(): Boolean {
+        return doDatabaseUpdate(context.contentResolver, listId!!)
     }
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
-    open fun doDatabaseUpdate(contentResolver: ContentResolver, listId: String): Boolean {
+    fun doDatabaseUpdate(contentResolver: ContentResolver, listId: String): Boolean {
         val values = ContentValues()
         values.put(SeriesGuideContract.Lists.LIST_ID, listId)
         values.put(SeriesGuideContract.Lists.NAME, listName)
@@ -79,8 +51,5 @@ open class AddListTask(
         contentResolver.insert(SeriesGuideContract.Lists.CONTENT_URI, values)
         return true
     }
-
-    override val successTextResId: Int
-        get() = if (isSendingToHexagon) R.string.ack_list_added else 0
 
 }

@@ -23,18 +23,9 @@ class StreamingSearchInfoDialog : AppCompatDialogFragment() {
         val binding = DialogStreamingInfoBinding.inflate(layoutInflater)
         this.binding = binding
 
-        binding.also {
-            it.buttonStreamingInfoRegion.text =
-                StreamingSearch.getCurrentRegionOrSelectString(requireContext())
-            it.buttonStreamingInfoRegion.setOnClickListener {
-                StreamingSearchConfigureDialog.show(parentFragmentManager)
-            }
+        StreamingSearch.bindRegionButton(this, parentFragmentManager) {
+            this.binding?.buttonStreamingInfoRegion
         }
-
-        StreamingSearch.regionLiveData.observe(this, {
-            this.binding?.buttonStreamingInfoRegion?.text =
-                StreamingSearch.getCurrentRegionOrSelectString(requireContext())
-        })
 
         return MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.action_stream)

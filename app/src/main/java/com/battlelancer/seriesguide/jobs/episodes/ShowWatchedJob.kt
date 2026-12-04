@@ -4,7 +4,6 @@ package com.battlelancer.seriesguide.jobs.episodes
 
 import android.content.Context
 import android.text.format.DateUtils
-import com.battlelancer.seriesguide.appwidget.ListWidgetProvider
 import com.battlelancer.seriesguide.provider.SgRoomDatabase
 import com.battlelancer.seriesguide.shows.database.SgEpisode2Numbers
 import com.battlelancer.seriesguide.shows.episodes.EpisodeFlags
@@ -21,6 +20,14 @@ class ShowWatchedJob(
         currentTimePlusOneHour = currentTime + DateUtils.HOUR_IN_MILLIS
     }
 
+    override fun getLastWatchedEpisodeId(context: Context): Long {
+        return if (EpisodeTools.isUnwatched(flagValue)) {
+            0L /* just reset */
+        } else {
+            -1L /* we don't care */
+        }
+    }
+
     override fun applyDatabaseChanges(
         context: Context,
         episodes: List<SgEpisode2Numbers>
@@ -34,26 +41,7 @@ class ShowWatchedJob(
                 throw IllegalArgumentException("Flag value not supported")
             }
         }
-        val isSuccessful = rowsUpdated >= 0 // -1 means error
-
-        if (isSuccessful) {
-            val lastWatchedEpisodeId =
-                if (EpisodeTools.isUnwatched(flagValue)) {
-                    0L /* just reset */
-                } else {
-                    -1L /* we don't care */
-                }
-
-            // set a new last watched episode
-            // set last watched time to now if marking as watched or skipped
-            updateLastWatched(context, lastWatchedEpisodeId, !EpisodeTools.isUnwatched(flagValue))
-
-            // Add or remove activity entries
-            updateActivity(context, episodes)
-
-            ListWidgetProvider.notifyDataChanged(context)
-        }
-        return isSuccessful
+        return rowsUpdated >= 0 // -1 means error
     }
 
     override fun getAffectedEpisodes(context: Context): List<SgEpisode2Numbers> {
@@ -77,13 +65,10 @@ class ShowWatchedJob(
      * Note: this should mirror the planned database changes in [applyDatabaseChanges].
      */
     override fun getPlaysForNetworkJob(plays: Int): Int {
-        return when (flagValue) {
-            EpisodeFlags.WATCHED -> plays + 1
-            EpisodeFlags.UNWATCHED -> 0
-            else -> {
-                // Note: Skip not supported for whole show.
-                throw IllegalArgumentException("Flag value not supported")
-            }
+        if (flagValue == EpisodeFlags.SKIPPED) {
+            // Note: Skip not supported for whole show.
+            throw IllegalArgumentException("Flag value not supported")
         }
+        return super.getPlaysForNetworkJob(plays)
     }
 }

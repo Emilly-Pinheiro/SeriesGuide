@@ -141,11 +141,7 @@ class CalendarItemViewHolder(
         val time = if (releaseTime != -1L) {
             val actualRelease = TimeTools.applyUserOffset(context, releaseTime)
             // timestamp
-            timestamp.text = if (DisplaySettings.isDisplayExactDate(context)) {
-                TimeTools.formatToLocalDateShort(context, actualRelease)
-            } else {
-                TimeTools.formatToLocalRelativeTime(context, actualRelease)
-            }
+            timestamp.text = TimeTools.formatToLocalDateOrRelativeTime(context, actualRelease)
             // release time of this episode
             TimeTools.formatToLocalTime(context, actualRelease)
         } else {

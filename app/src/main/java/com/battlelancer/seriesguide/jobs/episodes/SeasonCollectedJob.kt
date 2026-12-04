@@ -20,8 +20,4 @@ class SeasonCollectedJob(
         return SgRoomDatabase.getInstance(context).sgEpisode2Helper()
             .getEpisodeNumbersOfSeason(seasonId)
     }
-
-    override fun getPlaysForNetworkJob(plays: Int): Int {
-        return plays // Collected change does not change plays.
-    }
 }

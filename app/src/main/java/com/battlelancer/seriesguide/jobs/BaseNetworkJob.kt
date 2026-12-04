@@ -14,9 +14,11 @@ import com.github.michaelbull.result.Result
 import com.github.michaelbull.result.andThen
 import com.github.michaelbull.result.mapError
 import com.github.michaelbull.result.runCatching
+import com.google.api.client.http.HttpResponseException
 import com.uwetrottmann.trakt5.TraktV2
 import retrofit2.Call
 import retrofit2.Response
+import java.io.IOException
 
 abstract class BaseNetworkJob(
     val action: JobAction,
@@ -132,6 +134,32 @@ abstract class BaseNetworkJob(
                 }
                 return Err(resultCode)
             }
+        }
+    }
+
+    protected inline fun <S> executeHexagonCall(
+        action: String,
+        serviceProvider: () -> S?,
+        call: (S) -> Unit
+    ): Int {
+        return try {
+            val service = serviceProvider() ?: return ERROR_HEXAGON_AUTH
+            call(service)
+            SUCCESS
+        } catch (e: HttpResponseException) {
+            Errors.logAndReportHexagon(action, e)
+            if (e.statusCode in 400..499) {
+                ERROR_HEXAGON_CLIENT
+            } else {
+                ERROR_HEXAGON_SERVER
+            }
+        } catch (e: IOException) {
+            Errors.logAndReportHexagon(action, e)
+            ERROR_CONNECTION
+        } catch (e: IllegalArgumentException) {
+            // Note: JSON parser may throw IllegalArgumentException.
+            Errors.logAndReportHexagon(action, e)
+            ERROR_CONNECTION
         }
     }
 

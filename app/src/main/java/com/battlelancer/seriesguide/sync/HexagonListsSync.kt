@@ -12,12 +12,10 @@ import com.battlelancer.seriesguide.backend.settings.HexagonSettings
 import com.battlelancer.seriesguide.lists.ListsTools
 import com.battlelancer.seriesguide.provider.SeriesGuideContract
 import com.battlelancer.seriesguide.util.DBUtils
-import com.battlelancer.seriesguide.util.Errors
 import com.google.api.client.util.DateTime
 import com.uwetrottmann.seriesguide.backend.lists.model.SgList
 import com.uwetrottmann.seriesguide.backend.lists.model.SgListList
 import timber.log.Timber
-import java.io.IOException
 
 class HexagonListsSync(
     private val context: Context,
@@ -51,47 +49,31 @@ class HexagonListsSync(
             Timber.e("download: failed to get list IDs from database")
             return false
         }
-        var lists: List<SgList>?
-        var cursor: String? = null
-        do {
-            try {
-                // get service each time to check if auth was removed
-                val listsService = hexagonTools.listsService
-                    ?: return false // no longer signed in
-
+        val result = HexagonSyncHelper.downloadPaginated(
+            context = context,
+            action = "get lists",
+            checkNetwork = false,
+            nullResponseIsError = false,
+            serviceProvider = { hexagonTools.listsService },
+            executePage = { listsService, cursor ->
                 val request = listsService.get() // use default server limit
                 if (hasMergedLists && lastSyncTime != null) {
                     request.updatedSince = lastSyncTime
                 }
-                if (!TextUtils.isEmpty(cursor)) {
+                if (!cursor.isNullOrEmpty()) {
                     request.cursor = cursor
                 }
-
-                val response = request.execute()
-                if (response == null) {
-                    Timber.d("download: failed, response is null.")
-                    break
-                }
-
-                cursor = response.cursor
-                lists = response.lists
-            } catch (e: IOException) {
-                Errors.logAndReportHexagon("get lists", e)
-                return false
-            } catch (e: IllegalArgumentException) {
-                // Note: JSON parser may throw IllegalArgumentException.
-                Errors.logAndReportHexagon("get lists", e)
-                return false
+                request.execute()
+            },
+            extractItems = { it.lists },
+            extractCursor = { it.cursor },
+            onPage = { lists ->
+                doListsDatabaseUpdate(lists, localListIds, hasMergedLists)
             }
-
-            if (lists.isNullOrEmpty()) {
-                break // empty response, assume we are done
-            }
-
-            if (!doListsDatabaseUpdate(lists, localListIds, hasMergedLists)) {
-                return false // database update failed, abort
-            }
-        } while (!TextUtils.isEmpty(cursor)) // fetch next batch
+        )
+        if (!result.isSuccess) {
+            return false
+        }
 
         if (hasMergedLists) {
             HexagonSettings.setLastListsSyncTime(context, newLastSyncTime)
@@ -211,40 +193,29 @@ class HexagonListsSync(
 
         // get list of ids of lists on hexagon
         val hexagonListIds = ArrayList<String>(localListIds.size)
-        var cursor: String? = null
-        do {
-            try {
-                // get service each time to check if auth was removed
-                val listsService = hexagonTools.listsService
-                    ?: return false // no longer signed in
-
+        val result = HexagonSyncHelper.downloadPaginated(
+            context = context,
+            action = "get list ids",
+            checkNetwork = false,
+            nullResponseIsError = true,
+            serviceProvider = { hexagonTools.listsService },
+            executePage = { listsService, cursor ->
                 val request = listsService.ids
-                if (!TextUtils.isEmpty(cursor)) {
+                if (!cursor.isNullOrEmpty()) {
                     request.cursor = cursor
                 }
-
-                val response = request.execute()
-                if (response == null) {
-                    Timber.d("pruneRemovedLists: failed, response is null.")
-                    return false
-                }
-
-                val listIds = response.listIds
-                if (listIds == null || listIds.isEmpty()) {
-                    break // empty response, assume we got all ids
-                }
+                request.execute()
+            },
+            extractItems = { it.listIds },
+            extractCursor = { it.cursor },
+            onPage = { listIds ->
                 hexagonListIds.addAll(listIds)
-
-                cursor = response.cursor
-            } catch (e: IOException) {
-                Errors.logAndReportHexagon("get list ids", e)
-                return false
-            } catch (e: IllegalArgumentException) {
-                // Note: JSON parser may throw IllegalArgumentException.
-                Errors.logAndReportHexagon("get list ids", e)
-                return false
+                true
             }
-        } while (!TextUtils.isEmpty(cursor)) // fetch next batch
+        )
+        if (!result.isSuccess) {
+            return false
+        }
 
         if (hexagonListIds.size <= 1) {
             return true // one or no list on hexagon, can not remove any list
@@ -293,62 +264,50 @@ class HexagonListsSync(
     fun uploadAll(): Boolean {
         Timber.d("uploadAll")
 
-        val listsWrapper = SgListList()
-        val lists = ArrayList<SgList>(LISTS_MAX_BATCH_SIZE)
-        listsWrapper.lists = lists
-
+        val lists = ArrayList<SgList>()
         val listsQuery = context.contentResolver.query(
             SeriesGuideContract.Lists.CONTENT_URI,
             ListsTools.Query.PROJECTION_LIST, null, null, null
         ) ?: return false // query failed
 
-        while (listsQuery.moveToNext()) {
-            val list = SgList()
-            // add list properties
-            val listId = listsQuery.getString(ListsTools.Query.LIST_ID)
-            val listName = listsQuery.getString(ListsTools.Query.NAME)
-            if (TextUtils.isEmpty(listId)) {
-                continue // skip, no list id
-            }
-            list.listId = listId
-            list.name = listName
-            val order = listsQuery.getInt(ListsTools.Query.ORDER)
-            if (order != 0) {
-                list.order = order
-            }
-            // add list items
-            val listItems = ListsTools.getListItems(context, listId)
-            if (listItems != null) {
-                list.listItems = listItems
-            } else {
-                Timber.d("uploadAll: no items to upload for list %s.", listId)
-            }
-
-            lists.add(list)
-
-            if (lists.size == LISTS_MAX_BATCH_SIZE || listsQuery.isLast) {
-                if (doUploadSomeLists(listsWrapper)) {
-                    lists.clear()
-                } else {
-                    return false // part upload failed, next sync will try again
+        listsQuery.use { cursor ->
+            while (cursor.moveToNext()) {
+                val list = SgList()
+                // add list properties
+                val listId = cursor.getString(ListsTools.Query.LIST_ID)
+                val listName = cursor.getString(ListsTools.Query.NAME)
+                if (TextUtils.isEmpty(listId)) {
+                    continue // skip, no list id
                 }
+                list.listId = listId
+                list.name = listName
+                val order = cursor.getInt(ListsTools.Query.ORDER)
+                if (order != 0) {
+                    list.order = order
+                }
+                // add list items
+                val listItems = ListsTools.getListItems(context, listId)
+                if (listItems != null) {
+                    list.listItems = listItems
+                } else {
+                    Timber.d("uploadAll: no items to upload for list %s.", listId)
+                }
+
+                lists.add(list)
             }
         }
-        listsQuery.close()
 
-        return true
-    }
-
-    private fun doUploadSomeLists(listsWrapper: SgListList): Boolean {
-        val listsService = hexagonTools.listsService
-            ?: return false // no longer signed in
-        return try {
-            listsService.save(listsWrapper).execute()
-            true
-        } catch (e: IOException) {
-            Errors.logAndReportHexagon("save lists", e)
-            false
-        }
+        return HexagonSyncHelper.uploadInBatches(
+            items = lists,
+            maxBatchSize = LISTS_MAX_BATCH_SIZE,
+            action = "save lists",
+            serviceProvider = { hexagonTools.listsService },
+            uploadChunk = { listsService, chunk ->
+                val listsWrapper = SgListList()
+                listsWrapper.lists = chunk
+                listsService.save(listsWrapper).execute()
+            }
+        )
     }
 
     companion object {

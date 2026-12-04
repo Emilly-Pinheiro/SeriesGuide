@@ -41,7 +41,6 @@ import com.battlelancer.seriesguide.preferences.MoreOptionsActivity
 import com.battlelancer.seriesguide.settings.AppSettings
 import com.battlelancer.seriesguide.settings.AppSettings.setAskedForFeedback
 import com.battlelancer.seriesguide.settings.DisplaySettings
-import com.battlelancer.seriesguide.settings.DisplaySettings.isDisplayExactDate
 import com.battlelancer.seriesguide.shows.RemoveShowDialogFragment
 import com.battlelancer.seriesguide.shows.database.SgEpisode2
 import com.battlelancer.seriesguide.shows.database.SgShow2
@@ -504,11 +503,10 @@ class OverviewFragment() : Fragment(), EpisodeActionsContract {
         val timeText = if (releaseTime != -1L) {
             val actualRelease = TimeTools.applyUserOffset(requireContext(), releaseTime)
             // "Oct 31 (Fri)" or "in 14 mins (Fri)"
-            val dateTime: String = if (isDisplayExactDate(requireContext())) {
-                TimeTools.formatToLocalDateShort(requireContext(), actualRelease)
-            } else {
-                TimeTools.formatToLocalRelativeTime(requireContext(), actualRelease)
-            }
+            val dateTime = TimeTools.formatToLocalDateOrRelativeTime(
+                requireContext(),
+                actualRelease
+            )
             getString(
                 R.string.format_date_and_day, dateTime,
                 TimeTools.formatToLocalDay(actualRelease)

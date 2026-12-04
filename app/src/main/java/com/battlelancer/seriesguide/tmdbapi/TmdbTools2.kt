@@ -147,17 +147,6 @@ class TmdbTools2 {
             watchRegion
         )
             .sort_by(SortBy.POPULARITY_DESC)
-        if (firstReleaseYear != null) {
-            builder.first_air_date_year(firstReleaseYear)
-        }
-        if (originalLanguage != null) {
-            builder.with_original_language(originalLanguage)
-        }
-        if (!watchProviderIds.isNullOrEmpty() && watchRegion != null) {
-            builder
-                .with_watch_providers(DiscoverFilter(OR, *watchProviderIds.toTypedArray()))
-                .watch_region(watchRegion)
-        }
         return builder.build()
             .awaitResponse("load popular shows")
     }
@@ -212,28 +201,30 @@ class TmdbTools2 {
         tmdb: Tmdb,
         language: String,
         watchRegion: String
-    ): List<WatchProviders.WatchProvider>? {
-        return try {
-            (tmdb as SgTmdb).retrofit.create<WatchProvidersService>()
-                .tv(language, watchRegion)
-                .results
-        } catch (e: Exception) {
-            Errors.logAndReport("get show watch providers", e)
-            null
-        }
-    }
+    ): List<WatchProviders.WatchProvider>? = fetchWatchProviders(
+        tmdb = tmdb,
+        action = "get show watch providers"
+    ) { it.tv(language, watchRegion) }
 
     suspend fun getMovieWatchProviders(
         tmdb: Tmdb,
         language: String,
         watchRegion: String
+    ): List<WatchProviders.WatchProvider>? = fetchWatchProviders(
+        tmdb = tmdb,
+        action = "get movie watch providers"
+    ) { it.movie(language, watchRegion) }
+
+    private suspend inline fun fetchWatchProviders(
+        tmdb: Tmdb,
+        action: String,
+        fetch: suspend (WatchProvidersService) -> WatchProviderResults
     ): List<WatchProviders.WatchProvider>? {
         return try {
-            (tmdb as SgTmdb).retrofit.create<WatchProvidersService>()
-                .movie(language, watchRegion)
-                .results
+            val service = (tmdb as SgTmdb).retrofit.create<WatchProvidersService>()
+            fetch(service).results
         } catch (e: Exception) {
-            Errors.logAndReport("get movie watch providers", e)
+            Errors.logAndReport(action, e)
             null
         }
     }
@@ -262,39 +253,33 @@ class TmdbTools2 {
             .aggregateCredits(tmdbId, null)
             .awaitResponse("get show credits")
             ?.let { credits ->
-                val crew = credits.crew?.mapNotNull { credit ->
-                    val id = credit.id ?: return@mapNotNull null
-                    val name = credit.name ?: return@mapNotNull null
-                    SgPerson(
-                        tmdbId = id,
-                        name = name,
-                        profilePath = credit.profile_path,
-                        description = credit.jobs
-                            ?.mapNotNull { it.job }
-                            ?.joinToString { it },
-                        department = credit.department
-                    )
-                }?.sortedWith(byDepartmentJobAndName) ?: emptyList()
-
-                // After sorting, move writers first
-                val (writers, otherCrew) = crew.partition { it.department == "Writing" }
-
-                // Combining all characters/jobs for the description
-                Credits(
+                // Combining all characters/jobs for the description; after sorting, move writers first
+                buildCredits(
                     tmdbId = tmdbId,
-                    cast = credits.cast?.mapNotNull { credit ->
-                        val id = credit.id ?: return@mapNotNull null
-                        val name = credit.name ?: return@mapNotNull null
-                        SgPerson(
-                            tmdbId = id,
-                            name = name,
+                    rawCast = credits.cast,
+                    rawCrew = credits.crew,
+                    mapCast = { credit ->
+                        mapPersonOrNull(
+                            id = credit.id,
+                            name = credit.name,
                             profilePath = credit.profile_path,
                             description = credit.roles
                                 ?.mapNotNull { it.character }
                                 ?.joinToString { it }
                         )
-                    } ?: emptyList(),
-                    crew = writers + otherCrew
+                    },
+                    mapCrew = { credit ->
+                        mapPersonOrNull(
+                            id = credit.id,
+                            name = credit.name,
+                            profilePath = credit.profile_path,
+                            description = credit.jobs
+                                ?.mapNotNull { it.job }
+                                ?.joinToString { it },
+                            department = credit.department
+                        )
+                    },
+                    prioritizeCrew = { it.department == "Writing" }
                 )
             }
     }
@@ -305,40 +290,71 @@ class TmdbTools2 {
             .credits(tmdbId)
             .awaitResponse("get movie credits")
             ?.let { credits ->
-                val crew = credits.crew?.mapNotNull { credit ->
-                    val id = credit.id ?: return@mapNotNull null
-                    val name = credit.name ?: return@mapNotNull null
-                    SgPerson(
-                        tmdbId = id,
-                        name = name,
-                        profilePath = credit.profile_path,
-                        description = credit.job,
-                        department = credit.department
-                    )
-                }?.sortedWith(byDepartmentJobAndName) ?: emptyList()
-
                 // After sorting, move directors and writers first.
                 // As the list is already ordered by department then job, just pick in order
                 // if either job as director or department of writing.
-                val (directorsAndWriters, otherCrew) = crew.partition {
-                    it.description == "Director" || it.department == "Writing"
-                }
-
-                Credits(
+                buildCredits(
                     tmdbId = tmdbId,
-                    cast = credits.cast?.mapNotNull { credit ->
-                        val id = credit.id ?: return@mapNotNull null
-                        val name = credit.name ?: return@mapNotNull null
-                        SgPerson(
-                            tmdbId = id,
-                            name = name,
+                    rawCast = credits.cast,
+                    rawCrew = credits.crew,
+                    mapCast = { credit ->
+                        mapPersonOrNull(
+                            id = credit.id,
+                            name = credit.name,
                             profilePath = credit.profile_path,
                             description = credit.character
                         )
-                    } ?: emptyList(),
-                    crew = directorsAndWriters + otherCrew
+                    },
+                    mapCrew = { credit ->
+                        mapPersonOrNull(
+                            id = credit.id,
+                            name = credit.name,
+                            profilePath = credit.profile_path,
+                            description = credit.job,
+                            department = credit.department
+                        )
+                    },
+                    prioritizeCrew = {
+                        it.description == "Director" || it.department == "Writing"
+                    }
                 )
             }
+    }
+
+    private fun mapPersonOrNull(
+        id: Int?,
+        name: String?,
+        profilePath: String?,
+        description: String?,
+        department: String? = null
+    ): SgPerson? {
+        if (id == null || name == null) return null
+        return SgPerson(
+            tmdbId = id,
+            name = name,
+            profilePath = profilePath,
+            description = description,
+            department = department
+        )
+    }
+
+    private fun <TCast, TCrew> buildCredits(
+        tmdbId: Int,
+        rawCast: List<TCast>?,
+        rawCrew: List<TCrew>?,
+        mapCast: (TCast) -> SgPerson?,
+        mapCrew: (TCrew) -> SgPerson?,
+        prioritizeCrew: (SgPerson) -> Boolean
+    ): Credits {
+        val sortedCrew = rawCrew?.mapNotNull(mapCrew)?.sortedWith(byDepartmentJobAndName)
+            ?: emptyList()
+        val (prioritizedCrew, otherCrew) = sortedCrew.partition(prioritizeCrew)
+        val cast = rawCast?.mapNotNull(mapCast) ?: emptyList()
+        return Credits(
+            tmdbId = tmdbId,
+            cast = cast,
+            crew = prioritizedCrew + otherCrew
+        )
     }
 
     suspend fun getPerson(

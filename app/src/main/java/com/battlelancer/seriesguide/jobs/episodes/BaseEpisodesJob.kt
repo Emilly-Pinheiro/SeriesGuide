@@ -3,12 +3,13 @@
 package com.battlelancer.seriesguide.jobs.episodes
 
 import android.content.Context
-import androidx.annotation.CallSuper
+import com.battlelancer.seriesguide.appwidget.ListWidgetProvider
 import com.battlelancer.seriesguide.jobs.BaseFlagJob
 import com.battlelancer.seriesguide.jobs.EpisodeInfo
 import com.battlelancer.seriesguide.jobs.SgJobInfo
 import com.battlelancer.seriesguide.provider.SgRoomDatabase
 import com.battlelancer.seriesguide.shows.database.SgEpisode2Numbers
+import com.battlelancer.seriesguide.shows.episodes.EpisodeFlags
 import com.battlelancer.seriesguide.shows.episodes.EpisodeTools
 import com.battlelancer.seriesguide.shows.history.SgActivityHelper
 import com.battlelancer.seriesguide.shows.tools.LatestEpisodeUpdateTask
@@ -18,6 +19,8 @@ abstract class BaseEpisodesJob(
     protected val flagValue: Int,
     action: JobAction
 ) : BaseFlagJob(action) {
+
+    private lateinit var affectedEpisodes: List<SgEpisode2Numbers>
 
     protected abstract val showId: Long
 
@@ -31,37 +34,30 @@ abstract class BaseEpisodesJob(
         return !EpisodeTools.isSkipped(flagValue)
     }
 
-    /**
-     * Builds and executes the database op required to flag episodes in the local database,
-     * notifies affected URIs, may update the list widget.
-     */
-    @CallSuper
-    override suspend fun applyLocalChanges(context: Context, requiresNetworkJob: Boolean): Boolean {
-        val episodes: List<SgEpisode2Numbers> = getAffectedEpisodes(context)
-
-        // prepare network job
-        var networkJobInfo: ByteArray? = null
-        if (requiresNetworkJob) {
-            networkJobInfo = prepareNetworkJob(episodes)
-            if (networkJobInfo == null) {
-                return false
-            }
-        }
-
-        // apply local updates
-        val updated = applyDatabaseChanges(context, episodes)
-        if (!updated) {
+    override suspend fun prepareData(context: Context): Boolean {
+        if (!prepareScopeData(context)) {
             return false
         }
-
-        // persist network job after successful local updates
-        if (requiresNetworkJob) {
-            if (!persistNetworkJob(context, networkJobInfo!!)) {
-                return false
-            }
-        }
-
+        affectedEpisodes = getAffectedEpisodes(context)
         return true
+    }
+
+    protected open fun prepareScopeData(context: Context): Boolean = true
+
+    override suspend fun applyDatabaseChanges(context: Context): Boolean {
+        val isSuccessful = applyDatabaseChanges(context, affectedEpisodes)
+        if (isSuccessful && action == JobAction.EPISODE_WATCHED_FLAG) {
+            // set a new last watched episode
+            // set last watched time to now if marking as watched or skipped
+            val unwatched = EpisodeTools.isUnwatched(flagValue)
+            updateLastWatched(context, getLastWatchedEpisodeId(context), !unwatched)
+
+            // Add or remove activity entries
+            updateActivity(context, affectedEpisodes)
+
+            ListWidgetProvider.notifyDataChanged(context)
+        }
+        return isSuccessful
     }
 
     protected abstract fun applyDatabaseChanges(
@@ -76,20 +72,37 @@ abstract class BaseEpisodesJob(
     protected abstract fun getAffectedEpisodes(context: Context): List<SgEpisode2Numbers>
 
     /**
-     * Returns the number of plays to upload to Cloud (Trakt currently not supported)
-     * based on the current number of plays (before [.applyLocalChanges].
+     * Returns the last watched episode ID to store for the show after a watched-flag change.
+     * Defaults to -1 (do not change).
      */
-    protected abstract fun getPlaysForNetworkJob(plays: Int): Int
+    protected open fun getLastWatchedEpisodeId(context: Context): Long = -1L
+
+    /**
+     * Returns the number of plays to upload to Cloud (Trakt currently not supported)
+     * based on the current number of plays (before [applyLocalChanges]).
+     */
+    protected open fun getPlaysForNetworkJob(plays: Int): Int {
+        return when (action) {
+            JobAction.EPISODE_COLLECTION -> plays
+            JobAction.EPISODE_WATCHED_FLAG -> when (flagValue) {
+                EpisodeFlags.SKIPPED -> plays
+                EpisodeFlags.WATCHED -> plays + 1
+                EpisodeFlags.UNWATCHED -> 0
+                else -> throw IllegalArgumentException("Flag value not supported")
+            }
+            else -> throw IllegalArgumentException("Action $action not supported")
+        }
+    }
 
     /**
      * Store affected episodes for network job.
      */
-    private fun prepareNetworkJob(episodes: List<SgEpisode2Numbers>): ByteArray? {
+    override fun prepareNetworkJob(context: Context): ByteArray? {
         val builder = FlatBufferBuilder(0)
 
-        val episodeInfos = IntArray(episodes.size)
-        for (i in episodes.indices) {
-            val episode = episodes[i]
+        val episodeInfos = IntArray(affectedEpisodes.size)
+        for (i in affectedEpisodes.indices) {
+            val episode = affectedEpisodes[i]
             val newPlays = getPlaysForNetworkJob(episode.plays)
             episodeInfos[i] = EpisodeInfo
                 .createEpisodeInfo(builder, episode.season, episode.episodenumber, newPlays)

@@ -12,7 +12,6 @@ import com.battlelancer.seriesguide.movies.database.SgMovie
 import com.battlelancer.seriesguide.movies.tools.MovieTools
 import com.battlelancer.seriesguide.provider.SeriesGuideContract.ListItemTypes
 import com.battlelancer.seriesguide.provider.SgRoomDatabase
-import com.battlelancer.seriesguide.settings.DisplaySettings
 import com.battlelancer.seriesguide.shows.overview.SeasonTools
 import com.battlelancer.seriesguide.shows.tools.ShowStatus
 import com.battlelancer.seriesguide.util.ImageUrlTools
@@ -143,12 +142,8 @@ class UiListItemBuilder(private val context: Context) {
         } else {
             val releaseTimeEpisode =
                 TimeTools.applyUserOffset(context, item.releasedMsOrDefault)
-            val displayExactDate = DisplaySettings.isDisplayExactDate(context)
-            val dateTime = if (displayExactDate) {
-                TimeTools.formatToLocalDateShort(context, releaseTimeEpisode)
-            } else {
-                TimeTools.formatToLocalRelativeTime(context, releaseTimeEpisode)
-            }
+            val dateTime =
+                TimeTools.formatToLocalDateOrRelativeTime(context, releaseTimeEpisode)
             nextEpisodeTimeText = if (
                 TimeTools.isSameWeekDay(
                     Instant.ofEpochMilli(releaseTimeEpisode.time),

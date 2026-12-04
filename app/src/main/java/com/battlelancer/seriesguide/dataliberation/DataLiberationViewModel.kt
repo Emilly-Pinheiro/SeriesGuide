@@ -6,8 +6,6 @@ package com.battlelancer.seriesguide.dataliberation
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.viewModelScope
-import com.battlelancer.seriesguide.R
-import com.battlelancer.seriesguide.dataliberation.DataLiberationTools.getFileNameFromUriOrLastPathSegment
 import com.battlelancer.seriesguide.dataliberation.JsonExportTask.Export
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,40 +18,16 @@ import kotlinx.coroutines.launch
 class DataLiberationViewModel(application: Application) : BaseDataLiberationViewModel(application),
     JsonExportTask.OnTaskProgressListener {
 
-    data class ImportFiles(
-        val fileNameShows: String?,
-        val fileNameLists: String?,
-        val fileNameMovies: String?,
-        val placeholderText: String
-    )
-
     data class ExportProgressUiState(val total: Int, val completed: Int)
 
     val exportProgressState = MutableStateFlow(ExportProgressUiState(0, 0))
-    val importFiles = MutableStateFlow(ImportFiles("", "", "", ""))
+    val importFiles = MutableStateFlow(BackupFileNames("", "", "", ""))
 
     fun updateImportFileNames() {
         viewModelScope.launch(Dispatchers.IO) {
-            val context = getApplication<Application>()
-            val showsFileUri = BackupSettings.getImportFileUriOrExportFileUri(
-                context,
-                Export.Shows
-            )
-            val listsFileUri = BackupSettings.getImportFileUriOrExportFileUri(
-                context,
-                Export.Lists
-            )
-            val moviesFileUri = BackupSettings.getImportFileUriOrExportFileUri(
-                context,
-                Export.Movies
-            )
-
-            importFiles.value = ImportFiles(
-                fileNameShows = showsFileUri?.getFileNameFromUriOrLastPathSegment(context),
-                fileNameLists = listsFileUri?.getFileNameFromUriOrLastPathSegment(context),
-                fileNameMovies = moviesFileUri?.getFileNameFromUriOrLastPathSegment(context),
-                placeholderText = context.getString(R.string.no_file_selected)
-            )
+            importFiles.value = resolveBackupFileNames { ctx, export ->
+                BackupSettings.getImportFileUriOrExportFileUri(ctx, export)
+            }
         }
     }
 

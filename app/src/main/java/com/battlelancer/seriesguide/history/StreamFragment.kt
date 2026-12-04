@@ -15,6 +15,8 @@ import androidx.core.view.MenuProvider
 import androidx.core.view.isGone
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
+import androidx.loader.app.LoaderManager
+import androidx.loader.content.Loader
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.battlelancer.seriesguide.R
 import com.battlelancer.seriesguide.databinding.FragmentStreamBinding
@@ -36,10 +38,15 @@ abstract class StreamFragment : Fragment() {
     private var _binding: FragmentStreamBinding? = null
     private val binding get() = _binding!!
 
-    /**
-     * Implementers should create their history adapter here.
-     */
-    protected abstract val listAdapter: BaseHistoryAdapter
+    private var _listAdapter: BaseHistoryAdapter? = null
+    protected val listAdapter: BaseHistoryAdapter
+        get() = _listAdapter ?: createAdapter().also { _listAdapter = it }
+
+    protected abstract val loaderId: Int
+
+    protected abstract fun createAdapter(): BaseHistoryAdapter
+
+    protected abstract fun createHistoryLoader(): Loader<TraktEpisodeHistoryLoader.Result>
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -150,17 +157,38 @@ abstract class StreamFragment : Fragment() {
         binding.emptyViewStream.text = emptyMessage
     }
 
-    /**
-     * Implementers should initialize the activity stream and supply the results to the grid
-     * adapter.
-     */
-    protected abstract fun initializeStream()
+    private fun initializeStream() {
+        LoaderManager.getInstance(this).initLoader(loaderId, null, activityLoaderCallbacks)
+    }
 
-    /**
-     * Implementers should refresh the activity stream and replace the data of the grid adapter.
-     * Once finished you should hide the progress bar with [.showProgressBar].
-     */
-    protected abstract fun refreshStream()
+    private fun refreshStream() {
+        LoaderManager.getInstance(this).restartLoader(loaderId, null, activityLoaderCallbacks)
+    }
+
+    private val activityLoaderCallbacks: LoaderManager.LoaderCallbacks<TraktEpisodeHistoryLoader.Result> =
+        object : LoaderManager.LoaderCallbacks<TraktEpisodeHistoryLoader.Result> {
+            override fun onCreateLoader(
+                id: Int,
+                args: Bundle?
+            ): Loader<TraktEpisodeHistoryLoader.Result> {
+                showProgressBar(true)
+                return createHistoryLoader()
+            }
+
+            override fun onLoadFinished(
+                loader: Loader<TraktEpisodeHistoryLoader.Result>,
+                data: TraktEpisodeHistoryLoader.Result
+            ) {
+                if (!isAdded) {
+                    return
+                }
+                setListData(data.results, data.emptyText)
+            }
+
+            override fun onLoaderReset(loader: Loader<TraktEpisodeHistoryLoader.Result>) {
+                // keep current data
+            }
+        }
 
     /**
      * Show or hide the progress bar of the [SwipeRefreshLayout]

@@ -11,7 +11,6 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
-import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.TooltipCompat
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
@@ -27,7 +26,6 @@ import androidx.loader.content.Loader
 import com.battlelancer.seriesguide.R
 import com.battlelancer.seriesguide.api.Action
 import com.battlelancer.seriesguide.backend.settings.HexagonSettings
-import com.battlelancer.seriesguide.billing.BillingTools
 import com.battlelancer.seriesguide.comments.TraktCommentsActivity
 import com.battlelancer.seriesguide.databinding.ButtonsEpisodeBinding
 import com.battlelancer.seriesguide.databinding.ButtonsEpisodeMoreBinding
@@ -40,7 +38,6 @@ import com.battlelancer.seriesguide.extensions.EpisodeActionsLoader
 import com.battlelancer.seriesguide.extensions.ExtensionManager.EpisodeActionReceivedEvent
 import com.battlelancer.seriesguide.getSgAppContainer
 import com.battlelancer.seriesguide.settings.DisplaySettings
-import com.battlelancer.seriesguide.settings.DisplaySettings.isDisplayExactDate
 import com.battlelancer.seriesguide.shows.SeasonWatchInfoViewModel
 import com.battlelancer.seriesguide.shows.database.SgEpisode2
 import com.battlelancer.seriesguide.shows.database.SgShow2
@@ -53,6 +50,7 @@ import com.battlelancer.seriesguide.traktapi.TraktCredentials
 import com.battlelancer.seriesguide.traktapi.TraktRatingsFetcher
 import com.battlelancer.seriesguide.traktapi.TraktTools
 import com.battlelancer.seriesguide.ui.BaseMessageActivity.ServiceActiveEvent
+import com.battlelancer.seriesguide.ui.menus.WatchedPopupMenu
 import com.battlelancer.seriesguide.ui.BaseMessageActivity.ServiceCompletedEvent
 import com.battlelancer.seriesguide.ui.FullscreenImageActivity.Companion.intent
 import com.battlelancer.seriesguide.util.ImageTools
@@ -263,31 +261,16 @@ class EpisodeDetailsFragment : Fragment(), EpisodeActionsContract {
     private fun onToggleWatched() {
         val watched = EpisodeTools.isWatched(episodeFlag)
         if (watched) {
-            val anchor: View = bindingButtons!!.buttonEpisodeWatched
-            val popupMenu = PopupMenu(anchor.context, anchor)
-            popupMenu.inflate(R.menu.watched_popup_menu)
-            popupMenu.setOnMenuItemClickListener(watchedEpisodePopupMenuListener)
-            popupMenu.show()
+            WatchedPopupMenu.show(
+                anchor = bindingButtons!!.buttonEpisodeWatched,
+                context = requireContext(),
+                onWatchAgain = { changeEpisodeFlag(EpisodeFlags.WATCHED) },
+                onSetNotWatched = { changeEpisodeFlag(EpisodeFlags.UNWATCHED) }
+            )
         } else {
             changeEpisodeFlag(EpisodeFlags.WATCHED)
         }
     }
-
-    private val watchedEpisodePopupMenuListener =
-        PopupMenu.OnMenuItemClickListener { item: MenuItem ->
-            val itemId = item.itemId
-            if (itemId == R.id.watched_popup_menu_watch_again) {
-                // Multiple plays are for supporters only.
-                if (!BillingTools.hasAccessToPaidFeatures()) {
-                    BillingTools.advertiseSubscription(requireContext())
-                } else {
-                    changeEpisodeFlag(EpisodeFlags.WATCHED)
-                }
-            } else if (itemId == R.id.watched_popup_menu_set_not_watched) {
-                changeEpisodeFlag(EpisodeFlags.UNWATCHED)
-            }
-            true
-        }
 
     /**
      * If episode was skipped, flags as unwatched. Otherwise, flags as skipped.
@@ -397,13 +380,12 @@ class EpisodeDetailsFragment : Fragment(), EpisodeActionsContract {
             binding.textviewReleaseDate.text =
                 TimeTools.formatToLocalDateAndDay(requireContext(), actualRelease)
 
-            val dateTime: String = if (isDisplayExactDate(requireContext())) {
-                // "31. October 2010"
-                TimeTools.formatToLocalDate(requireContext(), actualRelease)
-            } else {
-                // "in 15 mins"
-                TimeTools.formatToLocalRelativeTime(requireContext(), actualRelease)
-            }
+            // "31. October 2010" or "in 15 mins"
+            val dateTime = TimeTools.formatToLocalDateOrRelativeTime(
+                requireContext(),
+                actualRelease,
+                shortDate = false
+            )
             // append day: "in 15 mins (Fri)"
             timeText = getString(
                 R.string.format_date_and_day, dateTime,

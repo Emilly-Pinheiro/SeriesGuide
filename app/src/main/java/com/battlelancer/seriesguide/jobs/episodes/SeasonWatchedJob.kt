@@ -3,7 +3,6 @@
 package com.battlelancer.seriesguide.jobs.episodes
 
 import android.content.Context
-import com.battlelancer.seriesguide.appwidget.ListWidgetProvider
 import com.battlelancer.seriesguide.provider.SgRoomDatabase
 import com.battlelancer.seriesguide.shows.database.SgEpisode2Numbers
 import com.battlelancer.seriesguide.shows.episodes.EpisodeFlags
@@ -16,7 +15,7 @@ import com.battlelancer.seriesguide.shows.episodes.EpisodeTools
  */
 class SeasonWatchedJob(seasonId: Long, episodeFlags: Int) :
     SeasonBaseJob(seasonId, episodeFlags, JobAction.EPISODE_WATCHED_FLAG) {
-    private fun getLastWatchedEpisodeId(context: Context): Long {
+    override fun getLastWatchedEpisodeId(context: Context): Long {
         return if (EpisodeTools.isUnwatched(flagValue)) {
             // unwatched season
             // just reset
@@ -48,20 +47,7 @@ class SeasonWatchedJob(seasonId: Long, episodeFlags: Int) :
             EpisodeFlags.UNWATCHED -> helper.setSeasonNotWatchedAndRemovePlays(seasonId)
             else -> throw IllegalArgumentException("Flag value not supported")
         }
-        val isSuccessful = rowsUpdated >= 0 // -1 means error.
-
-        if (isSuccessful) {
-            // set a new last watched episode
-            // set last watched time to now if marking as watched or skipped
-            val unwatched = EpisodeTools.isUnwatched(flagValue)
-            updateLastWatched(context, getLastWatchedEpisodeId(context), !unwatched)
-
-            // Add or remove activity entries
-            updateActivity(context, episodes)
-
-            ListWidgetProvider.notifyDataChanged(context)
-        }
-        return isSuccessful
+        return rowsUpdated >= 0 // -1 means error.
     }
 
     override fun getAffectedEpisodes(context: Context): List<SgEpisode2Numbers> {
@@ -74,18 +60,6 @@ class SeasonWatchedJob(seasonId: Long, episodeFlags: Int) :
             // set watched or skipped
             // do NOT mark watched episodes again to avoid Trakt adding a new watch
             helper.getNotWatchedOrSkippedEpisodeNumbersOfSeason(seasonId)
-        }
-    }
-
-    /**
-     * Note: this should mirror the planned database changes in [BaseEpisodesJob.applyDatabaseChanges].
-     */
-    override fun getPlaysForNetworkJob(plays: Int): Int {
-        return when (flagValue) {
-            EpisodeFlags.SKIPPED -> plays
-            EpisodeFlags.WATCHED -> plays + 1
-            EpisodeFlags.UNWATCHED -> 0
-            else -> throw IllegalArgumentException("Flag value not supported")
         }
     }
 }

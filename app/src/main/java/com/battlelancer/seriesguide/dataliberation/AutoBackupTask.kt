@@ -6,6 +6,7 @@ package com.battlelancer.seriesguide.dataliberation
 import android.content.Context
 import android.net.Uri
 import com.battlelancer.seriesguide.dataliberation.DataLiberationFragment.LiberationResultEvent
+import com.battlelancer.seriesguide.dataliberation.JsonExportTask.Export
 import com.battlelancer.seriesguide.util.Errors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,8 +23,8 @@ import java.io.IOException
 class AutoBackupException(message: String) : IOException(message)
 
 /**
- * A [JsonExportTask] that backs up shows, lists and movies to timestamped files
- * in a [Context.getExternalFilesDir] subdirectory.
+ * Backs up shows, lists and movies to timestamped files in a [Context.getExternalFilesDir]
+ * subdirectory using [JsonStreamExporter].
  * This directory is included in Android's full auto backup (app data backup).
  *
  * If the last backup attempt failed an error is recorded that can be shown in UI.
@@ -33,8 +34,11 @@ class AutoBackupException(message: String) : IOException(message)
  */
 @Suppress("BlockingMethodInNonBlockingContext")
 class AutoBackupTask(
-    private val context: Context
-) : JsonExportTask(context, null, isFullDump = false) {
+    context: Context
+) {
+
+    private val context: Context = context.applicationContext
+    private val streamExporter = JsonStreamExporter(this.context)
 
     suspend fun runAutoBackup() {
         withContext(Dispatchers.IO) {
@@ -72,26 +76,16 @@ class AutoBackupTask(
         val timestamp = DataLiberationTools.createExportFileTimestamp()
 
         // Create backup.
-        val backupFileShows = Export.Shows.let { type ->
-            getBackupFile(type, timestamp, backupDirectory)
-                .also { backup(coroutineScope, type, it) }
-        }
-
-        val backupFileLists = Export.Lists.let { type ->
-            getBackupFile(type, timestamp, backupDirectory)
-                .also { backup(coroutineScope, type, it) }
-        }
-
-        val backupFileMovies = Export.Movies.let { type ->
+        val backupFiles = Export.all.associateWith { type ->
             getBackupFile(type, timestamp, backupDirectory)
                 .also { backup(coroutineScope, type, it) }
         }
 
         if (BackupSettings.isCreateCopyOfAutoBackup(context)) {
             // Copy to user files.
-            copyBackupToUserFile(Export.Shows, backupFileShows)
-            copyBackupToUserFile(Export.Lists, backupFileLists)
-            copyBackupToUserFile(Export.Movies, backupFileMovies)
+            backupFiles.forEach { (export, file) ->
+                copyBackupToUserFile(export, file)
+            }
         }
 
         AutoBackupTools.deleteOldBackups(context)
@@ -109,11 +103,12 @@ class AutoBackupTask(
         try {
             out = FileOutputStream(backupFile)
 
-            when (type) {
-                Export.Shows -> writeJsonStreamShows(coroutineScope, out)
-                Export.Lists -> writeJsonStreamLists(coroutineScope, out)
-                Export.Movies -> writeJsonStreamMovies(coroutineScope, out)
-            }
+            streamExporter.writeJsonStream(
+                coroutineScope = coroutineScope,
+                export = type,
+                isFullDump = false,
+                out = out
+            )
         } catch (e: Exception) {
             // This also handles a coroutine CancellationException
 
@@ -145,7 +140,7 @@ class AutoBackupTask(
             .use { source ->
                 try {
                     val outFile = context.contentResolver
-                        .openFileDescriptor(outFileUri, FILE_MODE)
+                        .openFileDescriptor(outFileUri, JsonExportTask.FILE_MODE)
                         ?: throw AutoBackupException("Unable to open user backup file.")
 
                     outFile.use {

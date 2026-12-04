@@ -17,8 +17,4 @@ class EpisodeCollectedJob(
             .updateCollected(episodeId, isCollected)
         return updated == 1
     }
-
-    override fun getPlaysForNetworkJob(plays: Int): Int {
-        return plays // Collected change does not change plays.
-    }
 }

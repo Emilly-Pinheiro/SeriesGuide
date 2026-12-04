@@ -7,14 +7,12 @@ import android.content.ContentProviderOperation
 import android.content.Context
 import android.content.OperationApplicationException
 import com.battlelancer.seriesguide.R
-import com.battlelancer.seriesguide.SgApp
 import com.battlelancer.seriesguide.provider.SeriesGuideContract
 import com.battlelancer.seriesguide.util.DBUtils
-import com.battlelancer.seriesguide.util.Errors
+import com.uwetrottmann.seriesguide.backend.lists.Lists
 import com.uwetrottmann.seriesguide.backend.lists.model.SgList
 import com.uwetrottmann.seriesguide.backend.lists.model.SgListList
 import timber.log.Timber
-import java.io.IOException
 
 /**
  * Task to reorder all lists.
@@ -24,35 +22,18 @@ import java.io.IOException
 class ReorderListsTask(
     context: Context,
     private val listIdsInOrder: List<String>
-) : BaseActionTask(context) {
+) : BaseHexagonListActionTask(context) {
 
-    override val isSendingToTrakt: Boolean
-        get() = false
+    override val hexagonSuccessTextResId: Int = R.string.ack_lists_reordered
 
-    override suspend fun doBackgroundAction(): Int {
-        if (isSendingToHexagon) {
-            val hexagonTools = SgApp.getServicesComponent(context).hexagonTools()
-            val listsService = hexagonTools.listsService
-                ?: return ERROR_HEXAGON_API // no longer signed in
-
-            // send lists with updated order to hexagon
-            val wrapper = SgListList()
-            val lists = buildListsList(listIdsInOrder)
-            wrapper.lists = lists
-            try {
-                listsService.save(wrapper).execute()
-            } catch (e: IOException) {
-                Errors.logAndReportHexagon("reorder lists", e)
-                return ERROR_HEXAGON_API
-            }
+    override fun sendToHexagon(listsService: Lists): Int {
+        // send lists with updated order to hexagon
+        val wrapper = SgListList().apply {
+            lists = buildListsList(listIdsInOrder)
         }
-
-        // update local state
-        if (!doDatabaseUpdate()) {
-            return ERROR_DATABASE
+        return executeHexagonListsCall("reorder lists") {
+            listsService.save(wrapper).execute()
         }
-
-        return SUCCESS
     }
 
     private fun buildListsList(listsToChange: List<String>): List<SgList> {
@@ -67,7 +48,7 @@ class ReorderListsTask(
         return lists
     }
 
-    private fun doDatabaseUpdate(): Boolean {
+    override suspend fun doDatabaseUpdate(): Boolean {
         val batch = ArrayList<ContentProviderOperation>()
         for (position in listIdsInOrder.indices) {
             val listId = listIdsInOrder[position]
@@ -88,7 +69,4 @@ class ReorderListsTask(
         }
         return true
     }
-
-    override val successTextResId: Int
-        get() = if (isSendingToHexagon) R.string.ack_lists_reordered else 0
 }

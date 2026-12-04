@@ -12,13 +12,8 @@ import com.battlelancer.seriesguide.provider.SeriesGuideContract
 import com.battlelancer.seriesguide.provider.SeriesGuideContract.ListItemTypes
 import com.battlelancer.seriesguide.provider.SeriesGuideContract.ListItems
 import com.battlelancer.seriesguide.util.DBUtils
-import com.battlelancer.seriesguide.util.Errors
-import com.uwetrottmann.seriesguide.backend.lists.model.SgList
-import com.uwetrottmann.seriesguide.backend.lists.model.SgListItem
-import com.uwetrottmann.seriesguide.backend.lists.model.SgListList
-import kotlinx.coroutines.runBlocking
+import com.uwetrottmann.seriesguide.backend.lists.Lists
 import timber.log.Timber
-import java.io.IOException
 
 /**
  * Task to add or remove an item to and from lists.
@@ -32,66 +27,39 @@ class ChangeListItemListsTask(
     @ListItemTypes private val itemType: Int,
     private val addToTheseLists: List<String>,
     private val removeFromTheseLists: List<String>
-) : BaseActionTask(context) {
+) : BaseHexagonListActionTask(context) {
 
-    override val isSendingToTrakt: Boolean = false
+    override val hexagonSuccessTextResId: Int = R.string.ack_list_item_manage
 
-    override suspend fun doBackgroundAction(): Int {
-        if (isSendingToHexagon) {
-            val hexagonTools = SgApp.getServicesComponent(context).hexagonTools()
-            val listsService = hexagonTools.listsService
-                ?: return ERROR_HEXAGON_API
-
-            val wrapper = SgListList()
-            if (addToTheseLists.isNotEmpty()) {
-                val lists = buildListItemLists(addToTheseLists)
-                wrapper.setLists(lists)
-
-                try {
-                    listsService.save(wrapper).execute()
-                } catch (e: IOException) {
-                    Errors.logAndReportHexagon("add list items", e)
-                    return ERROR_HEXAGON_API
+    override fun sendToHexagon(listsService: Lists): Int {
+        if (addToTheseLists.isNotEmpty()) {
+            val wrapper = buildListItemsWrapper(
+                addToTheseLists.map { listId ->
+                    listId to ListItems.generateListItemId(itemTmdbId, itemType, listId)
                 }
+            )
+            val result = executeHexagonListsCall("add list items") {
+                listsService.save(wrapper).execute()
             }
-
-            if (removeFromTheseLists.isNotEmpty()) {
-                val lists = buildListItemLists(removeFromTheseLists)
-                wrapper.setLists(lists)
-
-                try {
-                    listsService.removeItems(wrapper).execute()
-                } catch (e: IOException) {
-                    Errors.logAndReportHexagon("remove list items", e)
-                    return ERROR_HEXAGON_API
-                }
-            }
+            if (result != SUCCESS) return result
         }
 
-        // update local state
-        if (!doDatabaseUpdate()) {
-            return ERROR_DATABASE
+        if (removeFromTheseLists.isNotEmpty()) {
+            val wrapper = buildListItemsWrapper(
+                removeFromTheseLists.map { listId ->
+                    listId to ListItems.generateListItemId(itemTmdbId, itemType, listId)
+                }
+            )
+            val result = executeHexagonListsCall("remove list items") {
+                listsService.removeItems(wrapper).execute()
+            }
+            if (result != SUCCESS) return result
         }
 
         return SUCCESS
     }
 
-    private fun buildListItemLists(listsToChange: List<String>): List<SgList> {
-        return listsToChange.map { listId ->
-            SgList().also { list ->
-                list.setListId(listId)
-
-                val item = SgListItem().also {
-                    val listItemId = ListItems.generateListItemId(itemTmdbId, itemType, listId)
-                    it.setListItemId(listItemId)
-                }
-
-                list.setListItems(listOf(item))
-            }
-        }
-    }
-
-    private fun doDatabaseUpdate(): Boolean {
+    override suspend fun doDatabaseUpdate(): Boolean {
         val batch = ArrayList<ContentProviderOperation>(
             addToTheseLists.size + removeFromTheseLists.size
         )
@@ -128,23 +96,13 @@ class ChangeListItemListsTask(
         // For a movie, also add it to or delete it from the database depending on if it is on
         // any custom lists or built-in lists after the above list changes.
         if (itemType == ListItemTypes.TMDB_MOVIE) {
-            try {
-                val success: Boolean = runBlocking {
-                    SgApp.getServicesComponent(context).movieTools()
-                        .addToOrDeleteFromDatabaseAfterCustomListChange(itemTmdbId)
-                }
-                if (!success) {
-                    return false
-                }
-            } catch (e: InterruptedException) {
-                Timber.e(e, "Adding to or deleting movie from database interrupted")
+            val success = SgApp.getServicesComponent(context).movieTools()
+                .addToOrDeleteFromDatabaseAfterCustomListChange(itemTmdbId)
+            if (!success) {
                 return false
             }
         }
 
         return true
     }
-
-    override val successTextResId: Int
-        get() = if (isSendingToHexagon) R.string.ack_list_item_manage else 0
 }

@@ -5,7 +5,6 @@ package com.battlelancer.seriesguide.movies.details
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.MediatorLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.liveData
@@ -27,16 +26,11 @@ class MovieDetailsModel(
 
     val trailerVideoId: MutableStateFlow<String?> = MutableStateFlow(null)
 
-    private val watchInfoMediator = MediatorLiveData<StreamingSearch.WatchInfo>().apply {
-        addSource(StreamingSearch.regionLiveData) {
-            value = StreamingSearch.WatchInfo(movieTmdbId, it)
-        }
-    }
     val watchProvider by lazy {
-        StreamingSearch.getWatchProviderLiveData(
-            watchInfoMediator,
-            viewModelScope.coroutineContext,
-            getApplication(),
+        StreamingSearch.createWatchProviderLiveData(
+            tmdbId = movieTmdbId,
+            viewModelContext = viewModelScope.coroutineContext,
+            context = getApplication(),
             isMovie = true
         )
     }
